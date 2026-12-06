@@ -7,7 +7,7 @@
 - **조판 승인 기준판** — 사용자 확인, 2026-12-06 (한국 시간), MD5 `8ebf46f1dc53c94e70e01b64ddcec5b0`
 - **적용 기준** — HWPX-1.1.8
 - **확인본** — 한컴 웹 출력 13쪽·46문항
-- **현재 Drive 교정본** — 2026-12-06 조건 상자 항목 시작선과 조건제시법 공백 교정 반영, MD5 `885b5e111de2e10a4d2610605563a015`
+- **현재 Drive 교정본** — 2026-12-06 조건 상자 항목 시작선, 조건제시법과 로그의 진수 앞 공백 교정 반영, MD5 `d3e34d76cf4bf97d7769b7346fc88fb4`
 
 [2027학년도_사관학교_수학_문제지_HWPX-1.1.8.hwpx (Google Drive)](https://drive.google.com/file/d/1GHRS_ry7Q1kjvbYV9qoCtc9dgSX2XOpN/view?usp=drivesdk)
 
