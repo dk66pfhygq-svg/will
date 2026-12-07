@@ -96,17 +96,22 @@ def terminal_x_spacings(script):
             yield Spacing(operator, matches[x].end() - 1, marks)
 
 
-def audit_hwpx(path):
-    """Return each applicable closing parenthesis, including conforming ones."""
+def hwpx_equations(path):
+    """Read editable equation scripts, with their stored locations, from an HWPX."""
     with ZipFile(path) as book:
         for section in book.namelist():
             if not SECTION.fullmatch(section):
                 continue
             body = ElementTree.fromstring(book.read(section))
             for equation in body.iterfind('.//{*}equation'):
-                script = equation.findtext('./{*}script', '')
-                for site in terminal_x_spacings(script):
-                    yield section, equation.get('id', ''), script, site
+                yield section, equation.get('id', ''), equation.findtext('./{*}script', '')
+
+
+def audit_hwpx(path):
+    """Return each applicable closing parenthesis, including conforming ones."""
+    for section, object_id, script in hwpx_equations(path):
+        for site in terminal_x_spacings(script):
+            yield section, object_id, script, site
 
 
 def require_statistics_spacing(path):
