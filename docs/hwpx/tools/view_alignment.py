@@ -70,16 +70,28 @@ def content_left(line, images, axis, x0, x1):
     return min((*text, *formulas), default=None)
 
 
-def equation_only_lines(equations, rows, frame):
+def equation_only_lines(equations, rows, frame, x0, x1):
+    unmatched = []
     for eq in equations:
         if not (baseline := eq.get("base_line")) or not str(baseline).isdigit():
             continue
         box = fitz.Rect(eq["bbox"])
-        if box not in frame:
+        if box not in frame or not x0 <= box.x0 < x1:
             continue
         baseline = box.y0 + box.height * int(baseline) / 100
-        if not any(abs(baseline - line.baseline) <= ALIGNMENT_PT for line in rows):
-            yield baseline, box.x0
+        if not any(abs(baseline - line.baseline) <= ALIGNMENT_PT
+                   and any(x0 <= span[0] < x1 for span in line.glyph_spans) for line in rows):
+            unmatched.append((baseline, box.x0))
+    row = None
+    for y, x in sorted(unmatched):
+        if row is None or y - row[0] > ALIGNMENT_PT:
+            if row is not None:
+                yield row
+            row = y, x
+        else:
+            row = row[0], min(row[1], x)
+    if row is not None:
+        yield row
 
 
 def review_view_page(page, equations=()):
@@ -97,6 +109,7 @@ def review_view_page(page, equations=()):
         for lane_index, lane in enumerate(lanes):
             x0 = frame.x0 if lane_index == 0 else lane[0][1] - 1
             x1 = lanes[lane_index + 1][0][1] - 1 if lane_index + 1 < len(lanes) else frame.x1
+            formulas = list(equation_only_lines(equations, rows, frame, x0, x1))
             reference = None
             for index, (marker, _, mark_right, leader) in enumerate(lane):
                 next_y = lane[index + 1][3].baseline if index + 1 < len(lane) else frame.y1
@@ -113,8 +126,10 @@ def review_view_page(page, equations=()):
                                          message="〈보기〉의 같은 열 항목은 본문 첫 글줄의 시작선을 맞추세요."))
                 following = [(line.baseline, content_left(line, images, axis, x0, x1), line.text)
                              for line in rows if leader.baseline < line.baseline < next_y]
-                following.extend((y, x, "") for y, x in equation_only_lines(equations, rows, frame)
-                                 if leader.baseline < y < next_y and x0 <= x < x1)
+                for y, x in formulas:
+                    if leader.baseline < y < next_y and not any(abs(y - row_y) <= ALIGNMENT_PT and row_x is not None
+                                                                for row_y, row_x, _ in following):
+                        following.append((y, x, ""))
                 for y, observed, text in following:
                     if observed is None or abs(observed - expected) <= ALIGNMENT_PT:
                         continue

@@ -77,6 +77,18 @@ class ViewAlignmentTest(unittest.TestCase):
         self.assertEqual((finding["issue"], finding["reference_item"], finding["item"]),
                          ("view_item_start_misaligned", "ㄱ", "ㄷ"))
 
+    def test_equation_only_row_uses_first_control_in_its_lane(self):
+        page = self.page_with_view(18, right=True)
+        for item, y in (("ㄱ", 138), ("ㄴ", 184)):
+            self.label(page, 318.24, y, item)
+            self.text(page, 337.92, y, "함수가 조건을 만족한다.")
+        bitmap = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 12, 6), False)
+        bitmap.clear_with(30)
+        for x in (338.48, 405):
+            page.insert_image((x, 151, x + 48, 166), pixmap=bitmap, keep_proportion=False)
+        equations = [dict(bbox=image["bbox"], base_line="73") for image in page.get_image_info()]
+        self.assertEqual(review_view_page(page, equations), [])
+
 
 if __name__ == "__main__":
     unittest.main()
