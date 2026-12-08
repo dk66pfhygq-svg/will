@@ -6,9 +6,11 @@ from choice_layout import MARKERS, ONE_ROW, THREE_COLUMNS, TWO_COLUMNS, VERTICAL
 
 
 class ChoiceLayoutTest(unittest.TestCase):
-    def audit(self, rows, widths, *, second_x=174, omit=None, clipped=False, footer=True):
+    def audit(self, rows, widths, *, second_x=174, omit=None, clipped=False, footer=True, right_heading=None):
         with fitz.open() as document:
             page = document.new_page(width=595, height=841)
+            if right_heading is not None:
+                page.insert_text((right_heading, 95), "10.", fontsize=13)
             columns = {
                 1: (40,), 2: (40, second_x), 3: (40, 120, 200), 5: (40, 90, 140, 190, 240),
             }[max(map(len, rows))]
@@ -54,6 +56,13 @@ class ChoiceLayoutTest(unittest.TestCase):
         issues, measurements = self.audit(VERTICAL, (140, 140, 140, 140, 140))
         self.assertEqual(issues, [])
         self.assertGreater(measurements[0]["required_widths_pt"]["①③/②④/⑤"], 297.5 - 40)
+
+    def test_mirrored_body_inset_prevents_claiming_room_inside_column_gutter(self):
+        widths = (111, 111, 111, 111, 111)
+        self.assertEqual(self.audit(VERTICAL, widths)[0][0]["issue"], "avoidable_vertical_choices")
+        issues, measurements = self.audit(VERTICAL, widths, right_heading=318.8)
+        self.assertEqual(issues, [])
+        self.assertAlmostEqual(measurements[0]["fit_right_pt"], 276.2, places=2)
 
     def test_oversized_choice_ink_crossing_the_divider_is_reported(self):
         issues, _ = self.audit(TWO_COLUMNS, (64, 64, 64, 64, 79), second_x=235)

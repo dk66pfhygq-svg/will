@@ -64,6 +64,16 @@ def measured_choices(page, entries, printed_markers):
     return result
 
 
+def left_column_fit_end(page, divider):
+    """Mirror the neighboring heading's body inset to obtain usable left-column width."""
+    from proof_followup import printed_lines, question_number
+
+    starts = [box.x0 for box, spans in printed_lines(page)
+              if divider + 0.5 < box.x0 <= divider + 0.08 * page.rect.width
+              and question_number(spans) is not None]
+    return 2 * divider - min(starts) if starts else divider
+
+
 def audit_choice_layout(document, equations, page_layout):
     """Report measurable oversized choices and needlessly tall rows conservatively."""
     from choice_fraction_alignment import glyphs
@@ -75,6 +85,7 @@ def audit_choice_layout(document, equations, page_layout):
 
     issues, measurements = [], []
     printed_by_page = {}
+    left_fit_ends = {}
     for (section, question, pageno), entries in groups.items():
         if len(entries) != len(MARKERS) or {item["marker"] for item in entries} != MARKER_SET:
             continue
@@ -114,12 +125,19 @@ def audit_choice_layout(document, equations, page_layout):
             issues.append(dict(record, issue="compact_choice_alignment", message="두 열 선지의 번호 시작선이 맞지 않음",
                                rows=list(rows)))
             continue
-        available = right_bound - begin
+        if begin < axis:
+            if pageno not in left_fit_ends:
+                left_fit_ends[pageno] = left_column_fit_end(page, axis)
+            fit_right = left_fit_ends[pageno]
+        else:
+            fit_right = right_bound
+        available = fit_right - begin
         widths = {marker: right - glyph.x0 for marker, (glyph, _, right) in chosen.items()}
         plans = [(layout, round(packed_width(layout, widths), 2)) for layout in
                  (ONE_ROW, THREE_COLUMNS, TWO_COLUMNS, VERTICAL)]
         suitable = next((layout for layout, width in plans if width + FIT_SLACK_PT <= available), None)
         measurement = dict(record, rows=list(rows), available_width_pt=round(available, 2),
+                           fit_right_pt=round(fit_right, 2),
                            required_widths_pt={"/".join(layout): width for layout, width in plans})
         measurements.append(measurement)
         if rows == VERTICAL and suitable is not None and suitable != VERTICAL:
