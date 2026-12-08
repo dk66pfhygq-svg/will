@@ -25,6 +25,7 @@ class ReleaseAuditTests(unittest.TestCase):
             self.assertEqual(report["checks"]["package"]["status"], "fail")
             self.assertEqual(report["checks"]["equations"]["status"], "not_run")
             self.assertEqual(report["checks"]["print_layout"]["status"], "not_run")
+            self.assertEqual(report["checks"]["view_alignment"]["status"], "not_run")
             self.assertEqual(report["checks"]["equation_ink"]["status"], "not_run")
             self.assertEqual(report["checks"]["choice_fraction_alignment"]["status"], "not_run")
             self.assertEqual(report["checks"]["choice_layout"]["status"], "not_run")

@@ -35,6 +35,25 @@ class PrintLineFlowTests(unittest.TestCase):
         self.assertEqual((finding["page"], finding["question"]), (1, 20))
         self.assertEqual(finding["following_text"], "점]")
 
+    def test_decimal_score_stays_together_even_if_split_after_the_dot(self):
+        for left, right in (("[3.6", "점]"), ("[3.", "6점]"), ("[3", ".6점]")):
+            with self.subTest(left=left, right=right):
+                _, page = self.make_page()
+                self.text(page, 31, 112, "어떤 값인가? " + left)
+                self.text(page, 31, 132, right)
+                finding, = review_page(page)
+                self.assertEqual((finding["issue"], finding["following_text"]), ("split_score", right))
+        _, page = self.make_page()
+        self.text(page, 31, 112, "어떤 값인가? [3.6점]")
+        self.assertEqual(review_page(page), [])
+
+    def test_single_hangul_syllable_and_period_after_unfinished_text(self):
+        _, page = self.make_page()
+        self.text(page, 36, 112, "운동 방향을 2번 바꾼")
+        self.text(page, 55, 132, "다.")
+        finding, = review_page(page)
+        self.assertEqual((finding["issue"], finding["text"]), ("short_ending", "다."))
+
     def test_detects_a_score_on_its_own_but_keeps_a_score_after_inline_math(self):
         _, page = self.make_page()
         self.text(page, 31, 112, "어떤 값인가?")

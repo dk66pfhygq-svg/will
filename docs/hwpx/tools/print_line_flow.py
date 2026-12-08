@@ -10,13 +10,12 @@ import re
 import fitz
 
 from proof_followup import EDGE_TOLERANCE_PT, vector_geometry
+from score_notation import SCORE, SCORE_HEAD, SCORE_TAIL
 
 
-SCORE = re.compile(r"\[\s*\d{1,2}\s*점\s*\]")
-SCORE_HEAD = re.compile(r"\[\s*(?:\d{1,2}\s*(?:점\s*)?)?$")
-SCORE_TAIL = re.compile(r"^\s*(?:\d{1,2}\s*)?(?:점\s*)?\]")
 CONDITION = re.compile(r"\(\s*단\s*,\s*$")
-ENDING = re.compile(r"(?:다|라|은|는|이|가|을|를|시오)[.?!。]\)?(?:\s*\[\s*\d{1,2}\s*점\s*\])?")
+ENDING = re.compile(r"(?:다|라|은|는|이|가|을|를|시오)[.?!。]\)?(?:\s*" + SCORE.pattern + r")?")
+SINGLE_SYLLABLE_ENDING = re.compile(r"[가-힣][.。]")
 QUESTION_ENDING_WITH_CONDITION = re.compile(r"(?:은|는)\?\s*\(\s*단\s*,.*\)\s*" + SCORE.pattern)
 IMPERATIVE_ENDING = re.compile(r"오[.。]\s*" + SCORE.pattern)
 CONNECTIVE = re.compile(r"고[,，]")
@@ -130,11 +129,22 @@ def short_ending(line, previous, images, axis):
         return False
     if not re.search(r"[가-힣]\s*$", previous.text):
         return False
-    if ENDING.fullmatch(line.text) or QUESTION_ENDING_WITH_CONDITION.fullmatch(line.text):
+    if (ENDING.fullmatch(line.text) or SINGLE_SYLLABLE_ENDING.fullmatch(line.text)
+            or QUESTION_ENDING_WITH_CONDITION.fullmatch(line.text)):
         return True
     if IMPERATIVE_ENDING.fullmatch(line.text):
         return previous.text.endswith("시")
     return bool(CONNECTIVE.match(line.text)) and not connective_introduces_formula(line, images, axis)
+
+
+def owner_for_line(questions, line):
+    owners = [n for y, n in questions[line.column] if y <= line.baseline + BASELINE_TOLERANCE_PT]
+    if owners:
+        return owners[-1]
+    if line.column == 1 and questions[0]:
+        # The first right-column paragraph may be an unnumbered continuation.
+        return questions[0][-1][1]
+    return None
 
 
 def review_page(page):
@@ -156,12 +166,7 @@ def review_page(page):
             issue = "short_ending"
         else:
             continue
-        owners = [n for y, n in questions[line.column] if y <= line.baseline + BASELINE_TOLERANCE_PT]
-        if not owners and line.column == 1 and questions[0]:
-            # A question that ends below the divider's left side can continue
-            # before the first numbered question in the right column.
-            owners = [questions[0][-1][1]]
-        finding = dict(page=page.number + 1, question=owners[-1] if owners else None, issue=issue,
+        finding = dict(page=page.number + 1, question=owner_for_line(questions, line), issue=issue,
                        baseline_pt=round(line.baseline, 2), text=line.text)
         if issue == "split_score":
             finding["following_text"] = following.text

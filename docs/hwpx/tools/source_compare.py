@@ -21,10 +21,10 @@ import fitz
 
 from choice_layout import MARKERS, is_compact_choice_grid
 from proof_followup import vector_geometry
+from score_notation import SCORE, score_value
 
 
 QUESTION = re.compile(r"^\s*([0-9]+)\.(?![0-9])")
-SCORE = re.compile(r"\[\s*([0-9]+)\s*점\s*\]")
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 OPTION = re.compile(f"[{CIRCLED}]")
 MIN_HEADING_SIZE = 12.0
@@ -70,7 +70,7 @@ def expected_records(expected):
             raise ValueError(f"questions entry {index} requires {sorted(required)}")
         section, number, score, options = (row[k] for k in ("section", "question", "score", "options"))
         if (not isinstance(section, str) or type(number) is not int or number < 1
-                or (score is not None and (type(score) is not int or score < 0))
+                or (score is not None and (type(score) not in (int, float) or not isfinite(score) or score < 0))
                 or not isinstance(options, str) or any(c not in CIRCLED for c in options)):
             raise ValueError(f"invalid question, section, score or circled options in entry {index}")
         result.append(dict(section=section, question=number, score=score, options=options))
@@ -194,7 +194,7 @@ def read_observed(document, sections, page_layout, issues):
                                   score_locations=[], option_locations=[], **where)
                     observed.append(active)
                     page_reports[-1]["question_count"] += 1
-                scores = [int(score) for score in SCORE.findall(line.text)]
+                scores = [score_value(score) for score in SCORE.findall(line.text)]
                 options = "".join(OPTION.findall(line.text)) if OPTION.match(line.text.lstrip()) else ""
                 if not scores and not options:
                     continue

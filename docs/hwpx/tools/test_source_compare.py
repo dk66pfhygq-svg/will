@@ -151,6 +151,14 @@ class SourceComparisonTests(unittest.TestCase):
         self.assertEqual(report["issues"][0]["issue"], "score")
         self.assertEqual(report["issues"][0]["observed"], [])
 
+    def test_decimal_score_is_compared_without_rounding_to_an_integer(self):
+        document = self.make_document()
+        page = self.add_page(document)
+        self.question(page, 9, 31, 92, 3.6)
+        self.assertEqual(compare(document, dict(questions=[entry(9, 3.6)]))["status"], "pass")
+        finding, = compare(document, dict(questions=[entry(9, 3.5)]))["issues"]
+        self.assertEqual(finding["observed"], [3.6])
+
 
 if __name__ == "__main__":
     unittest.main()

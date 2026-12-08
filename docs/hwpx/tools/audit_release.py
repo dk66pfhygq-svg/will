@@ -19,6 +19,7 @@ PHASE_NAMES = {
     "print_provenance": "출력 PDF 식별",
     "print_layout": "PDF 지면",
     "line_flow": "PDF 줄바꿈",
+    "view_alignment": "PDF 보기 항목 시작선",
     "equation_ink": "PDF 수식 끝 획",
     "choice_fraction_alignment": "PDF 분수 선지 높이",
     "choice_layout": "PDF 선지 배치",
@@ -42,6 +43,8 @@ PRINT_FINDINGS = {
     "repeated_rule_height_ambiguous": "같은 쪽 틀에서 본문 하단선 높이 기준을 확인해야 함",
     "equation_particle_gap": "수식 끝 획과 조사의 첫 획 사이가 넓음",
     "equation_particle_wrapped": "조사가 앞줄 끝 수식에서 떨어져 다음 줄을 시작함",
+    "view_body_start_misaligned": "보기의 계속 줄이 항목 본문의 시작선에서 벗어남",
+    "view_item_start_misaligned": "보기의 같은 열에서 항목 본문의 첫 시작선이 어긋남",
 }
 
 
@@ -129,11 +132,13 @@ def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None):
                 phase["status"] = "not_applicable"
     if exam_pages is not None:
         from choice_layout import audit_choice_layout
+        from view_alignment import audit_view_alignment
 
         issues, measurements = audit_choice_layout(document, equations, exam_pages)
         phases["choice_layout"] = {**check_result(issues, reviews=mapping_reviews), "measurements": measurements}
         if not measurements and not issues and not mapping_reviews:
             phases["choice_layout"]["status"] = "not_applicable"
+        phases["view_alignment"] = check_result(audit_view_alignment(document, equations))
     return phases
 
 
@@ -160,7 +165,10 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
                                 full_width_pages=full_width_pages)
         phases["print_layout"] = {**layout, **check_result(layout["issues"], reviews=layout["reviews"])}
         if kind == "exam":
-            phases["line_flow"] = check_result(audit_line_flow(document))
+            from manual_wrap import audit_manual_wrap
+
+            manual = [] if provenance_reviews else audit_manual_wrap(document, hwpx, layout["pages"])
+            phases["line_flow"] = check_result(audit_line_flow(document), reviews=manual)
             proof = [item for page in document
                      if (item := review_page(page, native_proofs=native_proofs)) is not None]
             needs_review = [dict(item, message="증명 발문이 상자 아래에 들어가는지 한컴에서 확인")
@@ -170,6 +178,7 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
             phases["line_flow"] = {"status": "not_applicable"}
             phases["proof_followup"] = {"status": "not_applicable"}
             phases["choice_layout"] = {"status": "not_applicable"}
+            phases["view_alignment"] = {"status": "not_applicable"}
         if not provenance_reviews:
             phases.update(equation_print_results(document, hwpx, ink_probe,
                                                  exam_pages=layout["pages"] if kind == "exam" else None))

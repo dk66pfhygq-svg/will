@@ -8,10 +8,11 @@ import re
 
 import fitz
 
+from score_notation import SCORE
+
 
 BOX_LABEL = re.compile(r"\(([가-힣])\)")
 FOLLOWUP = re.compile(r"위(?:의)?\(([가-힣])\).{0,40}?알맞")
-SCORE = re.compile(r"\[\d+점\]")
 QUESTION = re.compile(r"^(\d{1,2})\.(?!\d)")
 EDGE_TOLERANCE_PT = 0.75
 BODY_LINE_PT = 11 * 1.8
