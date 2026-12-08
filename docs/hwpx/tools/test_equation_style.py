@@ -4,7 +4,10 @@ import unittest
 from xml.etree.ElementTree import Element, SubElement, tostring
 from zipfile import ZipFile
 
-from equation_style import equation_issues, fix_conditional_probability_spacing, require_equation_style
+from equation_parentheses import normalize_parentheses
+from equation_style import (
+    equation_issues, fix_conditional_probability_spacing, normalize_logarithms, require_equation_style,
+)
 
 
 class EquationStyleTest(unittest.TestCase):
@@ -13,20 +16,20 @@ class EquationStyleTest(unittest.TestCase):
 
     def test_direction_signs_are_inline_and_powers_keep_their_exponents(self):
         old = 'lim _{x -> -1^{-}} f(x)+lim _{x -> 1^{+}} f(x)'
-        self.assertEqual(2, len(list(equation_issues(old))))
+        self.assertEqual(2, len(list(equation_issues(normalize_parentheses(old)))))
         for valid in ('lim _{x rarrow -1-} {} f(x)+lim _{x rarrow 1+} {} f(x)',
                       'lim _{t -> a-} f(t)', 'lim _{x -> -1} f(x)',
                       'lim _{x rarrow 2^{2}} x^{2}', 'lim _{x -> -INF} f(x)'):
             with self.subTest(valid=valid):
-                self.assertEqual([], list(equation_issues(valid)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(valid))))
 
     def test_italic_s_prime_spacing(self):
         for bad in ('S prime(t)', 'S` prime(t)', 'S```` prime(t)', 'S′(t)', 'S^{prime}(t)'):
             with self.subTest(bad=bad):
-                self.assertEqual(1, len(list(equation_issues(bad))))
+                self.assertEqual(1, len(list(equation_issues(normalize_parentheses(bad)))))
         for valid in ('S`` prime(t)', 'rm S prime it (t)', 'it f prime (t)', 'it s prime (t)'):
             with self.subTest(valid=valid):
-                self.assertEqual([], list(equation_issues(valid)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(valid))))
 
     def test_function_composition_spacing_tracks_each_operator(self):
         rule = '합성기호 양옆'
@@ -79,7 +82,7 @@ class EquationStyleTest(unittest.TestCase):
         self.assert_rule('rm P it (A cap B^{C})', '여사건으로 끝나는 확률·원소 수')
         for script in ('AB^{C}+y', 'f(B^{C})', 'rm B^{C}', 'rm P it (A^{C} cup B)'):
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
 
     def test_mean_bar_extends_inside_mark_and_needs_scalable_statistical_group(self):
         # 2021학년도 사관학교 가형 23번, 2026학년도 사관학교 확률과 통계.
@@ -90,7 +93,7 @@ class EquationStyleTest(unittest.TestCase):
                  '{bar{AB}}+{bar{rm XY}}+bar{z}', '{bar{X``}}_{1}', 'f({bar{x``}})')
         for script in valid:
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
         for script in ('{bar{X}}``', '{bar{X` `}}', '{bar{`` X}}', 'overline{x``}', 'bar X'):
             with self.subTest(script=script):
                 self.assert_rule(script, '표본평균은 bar 안')
@@ -109,7 +112,7 @@ class EquationStyleTest(unittest.TestCase):
                  'rm P it LEFT ( B ` vert ` A RIGHT )')
         for script in valid:
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
         for script in ('rm P it (vert ` Z ` vert LEQ 1.96)=0.95', 'LEFT | ` Z ``` RIGHT |'):
             with self.subTest(script=script):
                 self.assert_rule(script, '단독 이탤릭 Z 절댓값')
@@ -133,7 +136,7 @@ class EquationStyleTest(unittest.TestCase):
             with self.subTest(script=script):
                 self.assert_rule(script, '조건부확률의 조건 구분 막대')
                 corrected = fix_conditional_probability_spacing(script)
-                self.assertEqual([], list(equation_issues(corrected)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(corrected))))
                 self.assertEqual(corrected, fix_conditional_probability_spacing(corrected))
         self.assertEqual('rm P it (A ` vert ` B)+rm P it (B ` | ` A)',
                          fix_conditional_probability_spacing('rm P it (A vert B)+rm P it (B|A)'))
@@ -158,7 +161,7 @@ class EquationStyleTest(unittest.TestCase):
         for script in ('{Q(1)} over {R(3)}', 'LEFT ( x + {1} over {2} RIGHT ) (x^{2}+1)',
                        'LEFT ( f(x)+{1} over {2} RIGHT )', '(x)+{1} over {2}'):
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
         for script in ('x over {2}', '{x} over 2', '{} over {2}', '{1} over {`}'):
             with self.subTest(script=script):
                 self.assert_rule(script, '분자와 분모는 각각 비어 있지 않은')
@@ -172,7 +175,7 @@ class EquationStyleTest(unittest.TestCase):
                  'LEFT {1,`2,`3 RIGHT },``X=LEFT {a_{n} RIGHT }', 'p(x>0, y>0)')
         for script in valid:
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
         self.assert_rule('(x ,` y)', '단순 나열의 쉼표')
         self.assert_rule('LEFT ( {1} over {2}, 2 RIGHT )', '단순 나열의 쉼표')
         self.assert_rule('rm A,B,C', '단순 나열의 쉼표')
@@ -184,16 +187,44 @@ class EquationStyleTest(unittest.TestCase):
 
     def test_function_spacing_keeps_upright_point_labels_and_full_log_bases(self):
         valid = ('F ` (x)', 'F ` LEFT ( {1} over {3} RIGHT )', 'rm F(1,` 2)',
-                 'log _{{1} over {2}} ` x', 'log _{2} ` LEFT ( {x} over {3} RIGHT )',
-                 'log _{3} ` {ab}', 'ln ` t', '"log x"')
+                 'rm log it _{{1} over {2}} ` x',
+                 'rm log it _{2} ` LEFT ( {x} over {3} RIGHT )',
+                 'rm log it _{3} ` {ab}', 'rm ln it ` t', '"log x"')
         for script in valid:
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
         self.assert_rule('F(x)=x^{3}-x^{2}+x', '이탤릭 대문자 함수 F')
         self.assert_rule('F`` LEFT ( {1} over {3} RIGHT )', '이탤릭 대문자 함수 F')
         for script in ('log _{3} (x-3)', 'ln`` x', 'log _{{1} over {2} `} x'):
             with self.subTest(script=script):
                 self.assert_rule(script, '진수 앞에 백틱 한 개')
+
+    def test_each_log_name_is_upright_before_any_base_or_power(self):
+        source = 'log _{3} ` a TIMES log _{3} ` b=2'
+        result = 'rm log it _{3} ` a TIMES rm log it _{3} ` b=2'
+        self.assertEqual(2, sum('로그 함수 이름' in issue for issue in equation_issues(source)))
+        self.assertEqual(result, normalize_logarithms(source))
+        self.assertEqual([], list(equation_issues(result)))
+        for before, after in (
+            ('rm log _{a} it ` 3', 'rm log it _{a} ` 3'),
+            ('rm log _{it a} it ` 3', 'rm log it _{it a} ` 3'),
+            ('rm log _{bar {rm AB}} it ` x', 'rm log it _{bar {rm AB}} it ` x'),
+            ('log _{3}^{2} (x-3)', 'rm log it _{3}^{2} ` (x-3)'),
+            ('log_12x', 'rm log it _12 ` x'),
+            ('ln^{2} x', 'rm ln it ^{2} ` x'),
+            ('ln~ t TIMES ln `` x', 'rm ln it ` t TIMES rm ln it ` x'),
+            ('rm LOG it ` x TIMES LN y', 'rm log it ` x TIMES rm ln it ` y'),
+            ('log _{{1} over {2}}LEFT ( y RIGHT )', 'rm log it _{{1} over {2}} ` LEFT ( y RIGHT )'),
+            ('{ln} t+log x', '{rm ln it} ` t+rm log it ` x'),
+            ('ln ` {log _a x}', 'rm ln it ` {rm log it _a ` x}'),
+        ):
+            with self.subTest(before=before):
+                self.assertEqual(after, normalize_logarithms(before))
+                self.assertEqual(after, normalize_logarithms(after))
+                self.assertFalse(any('로그' in issue for issue in equation_issues(after)))
+        for unchanged in ('"log x, ln t"', 'longitude+LNG', 'log', '{rm ln}', 'log _{a}', 'ln = 1'):
+            with self.subTest(unchanged=unchanged):
+                self.assertEqual(unchanged, normalize_logarithms(unchanged))
 
     def test_case_rows_split_only_at_their_own_level(self):
         # 2022학년도 사관학교 공통 14번. 한 열 연립식에는 조건 열이 없다.
@@ -205,7 +236,7 @@ class EquationStyleTest(unittest.TestCase):
                                '`` y & `` LEFT ( eqalign{x=1 # x>2} RIGHT )}}')
         for script in (three, one_column, multiline_condition):
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(script)))
+                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
         self.assert_rule(three.replace('`` (-1', '` (-1'), '값과 조건 앞에 백틱 두 개씩')
         self.assert_rule(three.replace('eqalign{`` g(x) # }', '`` g(x)'), '값·조건 양쪽에 eqalign')
         self.assert_rule(three.replace('`` (x>a)', 'eqalign{`` (x>a) # }'), '마지막 행에 eqalign')
@@ -215,8 +246,8 @@ class EquationStyleTest(unittest.TestCase):
     def test_saved_hwpx_applies_prior_and_new_rules(self):
         with tempfile.TemporaryDirectory() as directory:
             dest = Path(directory) / 'problem.hwpx'
-            for script, errors in (('S prime,~~rm E it (X)', 3), ('S`` prime,``rm E it (X ` )', 0),
-                                   ('rm P it (A cap B^{C})', 2), ('rm P it LEFT ( A cap B^{` C} ` RIGHT )', 0)):
+            for script, errors in (('S prime,~~rm E it (X)', 4), ('S`` prime,``rm E it LEFT ( X ` RIGHT )', 0),
+                                   ('rm P it (A cap B^{C})', 3), ('rm P it LEFT ( A cap B^{` C} ` RIGHT )', 0)):
                 paragraph = Element('p')
                 equation = SubElement(paragraph, '{urn:paragraph}equation', id='400001')
                 SubElement(equation, '{urn:paragraph}script').text = script

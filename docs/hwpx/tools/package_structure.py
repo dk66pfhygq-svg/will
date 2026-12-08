@@ -1,4 +1,4 @@
-"""Check saved HWPX package structure and objective HWPX-1.1.11 settings."""
+"""Check saved HWPX package structure and objective typesetting settings."""
 
 import argparse
 from collections import Counter

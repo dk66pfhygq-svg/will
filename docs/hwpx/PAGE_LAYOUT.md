@@ -1,6 +1,6 @@
 # 문항 배치 적용편
 
-**기준 버전 HWPX-1.1.11.** 제3~5·8~12절의 규칙에 따라 조판된 문항을 단과 쪽에 배치하고, 정답·해설 순서와 실제 출력 지면을 확인한다. [원칙서 전문](HWPX_TYPESETTING_STANDARD.md) · [문항 조판 적용편](QUESTION_TYPESETTING.md)
+**기준 버전 HWPX-1.1.12.** 제3~5·8~12절의 규칙에 따라 조판된 문항을 단과 쪽에 배치하고, 정답·해설 순서와 실제 출력 지면을 확인한다. [원칙서 전문](HWPX_TYPESETTING_STANDARD.md) · [문항 조판 적용편](QUESTION_TYPESETTING.md)
 
 ## 실제 높이를 기준으로 자리를 정한다
 

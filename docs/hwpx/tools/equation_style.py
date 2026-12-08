@@ -6,6 +6,7 @@ import re
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+from equation_parentheses import parenthesis_edits, parenthesis_issues
 from statistics_spacing import TOKEN, hwpx_equations, terminal_x_spacings
 
 
@@ -269,7 +270,7 @@ def set_definition_issues(script, matches, tokens, ends, opening, closing):
         yield '두 집합 정의식을 가르는 쉼표 뒤에 백틱 두 개 필요'
 
 
-def delimiter_issues(script, matches, tokens, ends, italic):
+def delimiter_issues(script, matches, tokens, ends, italic, parenthesis_openings):
     regions = [(None, len(tokens)), *ends.items()]
     for opening, closing in regions:
         if opening is not None and tokens[opening] == '|':
@@ -285,7 +286,8 @@ def delimiter_issues(script, matches, tokens, ends, italic):
 
         if scalable and tokens[opening] == '{':
             yield from set_definition_issues(script, matches, tokens, ends, opening, closing)
-        if opening is not None and tokens[opening] == '(' and 'over' in tokens[start:stop]:
+        if (opening is not None and tokens[opening] == '(' and 'over' in tokens[start:stop]
+                and matches[opening].start() not in parenthesis_openings):
             if not scalable or not has_scalable_end:
                 yield '세로 분수의 범위를 감싸는 소괄호는 LEFT (와 RIGHT ) 필요'
 
@@ -330,23 +332,81 @@ def delimiter_issues(script, matches, tokens, ends, italic):
             yield from coordinate_condition_issues(script, matches, tokens, ends, closing, items)
 
 
+def skip_styles(tokens, index):
+    while index < len(tokens) and tokens[index].lower() in STYLE:
+        index += 1
+    return index
+
+
+def logarithm_edits(script, matches, tokens, ends):
+    """Find typography edits at actual logarithm names and their argument boundaries."""
+    openings = {close: start for start, close in ends.items() if tokens[start] == '{'}
+    stops = {'}', ')', ']', '#', '&', ',', '=', 'right', '^', '_', 'over'} | RELATION
+    for index, name in enumerate(tokens):
+        if name.lower() not in {'log', 'ln'}:
+            continue
+        head_end = skip_styles(tokens, index + 1)
+        opening = openings.get(head_end)
+        if opening is not None and all(t.lower() in STYLE for t in tokens[opening + 1:index]):
+            head_end += 1  # A group containing only the styled name, e.g. {ln}.
+
+        tail = head_end
+        mark = tail
+        while mark < len(tokens) and tokens[mark] in {'_', '^'}:
+            modifier = skip_styles(tokens, mark + 1)
+            if (modifier == len(tokens) or tokens[modifier].lower() in stops
+                    or (tokens[modifier] == '{' and modifier not in ends)):
+                break
+            tail = ends.get(modifier, modifier) + 1
+            while (tail < len(tokens) and tokens[tail].isdigit() and tokens[tail - 1].isdigit()
+                   and matches[tail - 1].end() == matches[tail].start()):
+                tail += 1
+            mark = skip_styles(tokens, tail)
+
+        argument = tail
+        while argument < len(tokens) and tokens[argument].lower() in SPACING | STYLE:
+            argument += 1
+        if argument == len(tokens) or tokens[argument].lower() in stops or tokens[argument].startswith('"'):
+            continue
+        preceding_rm = index > 0 and tokens[index - 1].lower() == 'rm'
+        following_it = index + 1 < len(tokens) and tokens[index + 1].lower() == 'it'
+        if not (preceding_rm and following_it and name.islower()):
+            name_with_style = ('' if preceding_rm else 'rm ') + name.lower() + ('' if following_it else ' it')
+            end = matches[index].end()
+            if not following_it and script[end:end + 1] in {'_', '^'}:
+                name_with_style += ' '
+            yield (matches[index].start(), end, name_with_style,
+                   '로그 함수 이름은 rm log it 또는 rm ln it 필요')
+
+        modes = [token for token in tokens[tail:argument] if token.lower() in STYLE]
+        gap = [token for token in tokens[tail:argument] if token in SPACING]
+        gap_issues = gap != ['`'] or modes != tokens[tail:argument - 1]
+        moved_reset = (not following_it and bool(modes) and modes[0].lower() == 'it'
+                       and not any(t.lower() == 'rm' for t in tokens[head_end:tail]))
+        if gap_issues or moved_reset:
+            if moved_reset:
+                modes.pop(0)
+            replacement = ' ' + ' '.join([*modes, '`']) + ' '
+            yield (matches[tail - 1].end(), matches[argument].start(), replacement,
+                   '로그의 밑 전체 또는 이름 뒤와 진수 앞에 백틱 한 개 필요' if gap_issues else None)
+
+
+def normalize_logarithms(script):
+    """Explicitly set upright Hancom log/ln and place one short space before each argument."""
+    matches = list(TOKEN.finditer(script))
+    tokens = [match[0] for match in matches]
+    edits = logarithm_edits(script, matches, tokens, group_closings(tokens))
+    for start, stop, replacement, _ in sorted(edits, reverse=True):
+        script = script[:start] + replacement + script[stop:]
+    return script
+
+
 def function_issues(script, matches, tokens, ends, italic):
+    for _, _, _, message in logarithm_edits(script, matches, tokens, ends):
+        if message is not None:
+            yield message
     for index, token in enumerate(tokens):
         argument = index + 1
-        if token.lower() in {'log', 'ln'}:
-            if tokens[argument:argument + 1] == ['_'] and argument + 1 < len(tokens):
-                base = argument + 1
-                if tokens[base] == '{' and base not in ends:
-                    continue
-                argument = ends.get(base, base) + 1
-                while argument < len(tokens) and tokens[argument].isdigit() and tokens[argument - 1].isdigit():
-                    if matches[argument - 1].end() != matches[argument].start():
-                        break
-                    argument += 1
-            after = next_nonspace(tokens, argument)
-            if (after < len(tokens) and tokens[after].lower() not in {'}', ')', ']', '#', '&', ',', '=', 'right', '^'}
-                    and not gap_is(script, matches, argument, after, '`')):
-                yield '로그의 밑 전체 또는 이름 뒤와 진수 앞에 백틱 한 개 필요'
         if token == 'F' and italic[index]:
             after = next_nonspace(tokens, argument)
             opening = after + (after < len(tokens) and tokens[after].lower() == 'left')
@@ -443,12 +503,14 @@ def equation_issues(script):
     tokens = [match[0] for match in matches]
     ends = group_closings(tokens)
     italic = list(italic_tokens(tokens))
+    parentheses = tuple(parenthesis_edits(script, matches=matches))
+    yield from parenthesis_issues(script, parentheses)
     yield from composition_spacing_issues(tokens)
     yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
     for _ in conditional_probability_edits(script, matches, tokens, ends, italic):
         yield '조건부확률의 조건 구분 막대 양쪽에 백틱 한 개씩 필요'
     yield from fraction_issues(tokens, ends)
-    yield from delimiter_issues(script, matches, tokens, ends, italic)
+    yield from delimiter_issues(script, matches, tokens, ends, italic, {pair.opening for pair in parentheses})
     yield from function_issues(script, matches, tokens, ends, italic)
     yield from cases_issues(script, matches, tokens, ends)
     roman = False
