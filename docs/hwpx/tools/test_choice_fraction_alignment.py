@@ -42,11 +42,14 @@ class ChoiceFractionAlignmentTest(unittest.TestCase):
         self.assertAlmostEqual(finding['delta_pt'], 2, delta=0.2)
 
     def test_prefixed_fraction_with_logarithm_isolates_its_left_rule(self):
-        script = '{1} over {3} ln ` 2'
-        finding, = self.measure(2, script=script, side='left')
-        self.assertEqual('left', finding['fraction_scope'])
-        self.assertAlmostEqual(finding['delta_pt'], 2, delta=0.2)
-        self.assertEqual([], self.measure(2, script=script, side='left', bridge=True))
+        for script in ('{1} over {3} ln ` 2', '{1} over {3} rm ln it ` 2'):
+            with self.subTest(script=script):
+                finding, = self.measure(2, script=script, side='left')
+                self.assertEqual('left', finding['fraction_scope'])
+                self.assertAlmostEqual(finding['delta_pt'], 2, delta=0.2)
+                self.assertEqual([], self.measure(2, script=script, side='left', bridge=True))
+        self.assertIsNone(fraction_scope('{1} over {3} rm ln ` 2'))
+        self.assertIsNone(fraction_scope('{1} over {3} rm ln it ` 2+x'))
 
     def test_trailing_fraction_with_subtraction_isolates_its_right_rule(self):
         script = 'e^{3}-{1} over {e}'

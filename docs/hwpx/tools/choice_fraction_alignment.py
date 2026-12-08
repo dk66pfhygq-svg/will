@@ -40,8 +40,11 @@ def fraction_scope(script):
     # In a product such as (1/3) ln 2, the rule belongs to the left factor.
     if shape[:3] == FRACTION_SHAPE and len(heads) > 3:
         tail = heads[3]
-        digits = ''.join(tokens[tail + 1:])
-        if tokens[tail] == 'ln' and re.fullmatch(r'[0-9]+', digits) and fraction_components(tokens[:tail]):
+        logarithm = ['rm', 'ln', 'it'] if tokens[tail] == 'rm' else ['ln']
+        stop = tail + len(logarithm)
+        digits = ''.join(tokens[stop:])
+        if (tokens[tail:stop] == logarithm and re.fullmatch(r'[0-9]+', digits)
+                and fraction_components(tokens[:tail])):
             return 'left'
     # For e raised to an integer minus a fraction, the rule belongs to the final term.
     if shape[-3:] == FRACTION_SHAPE:
