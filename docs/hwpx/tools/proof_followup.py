@@ -78,14 +78,14 @@ def question_number(spans):
     return None
 
 
-def review_page(page, *, images=None):
+def review_page(page, *, images=None, native_proofs=None):
     """Return the measured disposition of a recognizable split proof, if any."""
     drawings = page.get_drawings()
     horizontal, vertical, rectangles = vector_geometry(drawings)
     width, height = page.rect.width, page.rect.height
     axes = [(x, y0, y1) for x, y0, y1 in vertical
             if abs(x - width / 2) <= width * 0.04 and y1 - y0 >= height * 0.6]
-    if not axes or not rectangles:
+    if not axes or not (rectangles or native_proofs):
         return None
     axis, top, axis_bottom = max(axes, key=lambda line: line[2] - line[1])
     footers = [(y, x0, x1) for y, x0, x1 in horizontal
@@ -106,6 +106,7 @@ def review_page(page, *, images=None):
     followup = FOLLOWUP.match(text)
     if not followup or not SCORE.search(text):
         return None
+    referenced = set(BOX_LABEL.findall(text[:followup.end()]))
 
     # Raster equations and vector objects can extend beyond the text line bounds.
     if images is None:
@@ -127,19 +128,24 @@ def review_page(page, *, images=None):
             tail_bounds |= rect
 
     for frame in sorted(proof_frames(horizontal, vertical, left), key=lambda rect: -rect.y1):
+        left_headings = [(rect.y0, question_number(spans)) for rect, spans in lines
+                         if left.contains(rect) and rect.y0 < frame.y0]
+        question = next((n for _, n in reversed(left_headings) if n is not None), None)
+        if question is None:
+            continue
         labels = set()
         for rect in rectangles:
             if frame.contains(rect):
                 label = BOX_LABEL.fullmatch(re.sub(r"\s+", "", page.get_text(clip=rect)))
                 if label:
                     labels.add(label[1])
+        evidence = "vector_frames"
         if len(labels) < 2 or followup[1] not in labels:
-            continue
-        left_headings = [(rect.y0, question_number(spans)) for rect, spans in lines
-                         if left.contains(rect) and rect.y0 < frame.y0]
-        question = next((n for _, n in reversed(left_headings) if n is not None), None)
-        if question is None:
-            continue
+            # Hancom can render BOX as part of an equation image, with no separate vector frame.
+            package_labels = (native_proofs or {}).get(question, set())
+            if len(referenced & package_labels) < 2 or followup[1] not in package_labels:
+                continue
+            evidence = "native_equations"
         occupied = [*(rect for rect, _ in lines), *graphics]
         if any(left.contains(rect) and rect.y1 > frame.y1 + EDGE_TOLERANCE_PT for rect in occupied):
             return None
@@ -158,7 +164,7 @@ def review_page(page, *, images=None):
             status = "review_same_column"
         else:
             status = "check_in_hancom"
-        return dict(page=page.number + 1, question=question, status=status,
+        return dict(page=page.number + 1, question=question, status=status, blank_evidence=evidence,
                     available_pt=round(available, 2), followup_pt=round(tail_bounds.height, 2),
                     remaining_before_spacing_pt=round(remaining, 2))
     return None

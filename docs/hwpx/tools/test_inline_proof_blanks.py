@@ -10,130 +10,131 @@ XML = f'<hs:sec xmlns:hs="{HWPML}section" xmlns:hp="{HWPML}paragraph">{{body}}</
 
 
 def table(content, identifier="10"):
-    return (f'<hp:p><hp:run><hp:tbl id="{identifier}"><hp:tr><hp:tc><hp:subList>{content}'
-            '</hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p>')
+    return (f'<hp:tbl id="{identifier}"><hp:tr><hp:tc><hp:subList>{content}'
+            '</hp:subList></hp:tc></hp:tr><hp:pos treatAsChar="1"/></hp:tbl>')
 
 
 def paragraph(identifier, content):
     return f'<hp:p id="{identifier}"><hp:run>{content}</hp:run></hp:p>'
 
 
-def equation(script):
-    return f"<hp:equation><hp:script>{escape(script)}</hp:script></hp:equation>"
+def equation(script, identifier="25"):
+    return f'<hp:equation id="{identifier}"><hp:script>{escape(script)}</hp:script></hp:equation>'
 
 
-def ordinary_equation(identifier, script, baseline, height=1268, width=0, left=0, right=0):
-    return (f'<hp:equation id="{identifier}" version="Equation Version 60" font="HancomEQN"'
-            f' baseLine="{baseline}" baseUnit="1100"><hp:sz height="{height}" width="{width}"/>'
-            f'<hp:outMargin left="{left}" right="{right}"/>'
-            f'<hp:script>{escape(script)}</hp:script></hp:equation>')
-
-
-def rectangle(identifier, label, width=3200, height=1800, relative="ABSOLUTE", inline="1", left=0, right=0):
+def rectangle(identifier, label, inline="1"):
     return (f'<hp:rect id="{identifier}"><hp:drawText editable="1"><hp:subList><hp:p><hp:run>'
             f'<hp:t>{label}</hp:t></hp:run></hp:p></hp:subList></hp:drawText>'
-            f'<hp:sz width="{width}" height="{height}" widthRelTo="{relative}"/>'
-            f'<hp:pos treatAsChar="{inline}"/><hp:outMargin left="{left}" right="{right}"/></hp:rect>')
+            f'<hp:pos treatAsChar="{inline}"/></hp:rect>')
 
 
-def findings(body):
+def findings(body, *, native_proofs=None):
     section = ET.fromstring(XML.format(body=body))
-    return audit_inline_proof_blanks([("Contents/section0.xml", section)])
+    return audit_inline_proof_blanks([("Contents/section0.xml", section)], native_proofs=native_proofs)
 
 
 class InlineProofBlankTest(unittest.TestCase):
-    def proof(self, width, height):
-        coordinates = (equation("rm B it (") + rectangle("21", "(가)", width, height)
-                       + equation(", ` -rm sin it ` a)") + "<hp:t>, </hp:t>"
-                       + equation("rm D it (") + "<hp:t> </hp:t>"
-                       + rectangle("22", "(나)", width, height) + equation(", ` -rm sin it ` a)"))
-        value = ("<hp:t>이므로 </hp:t>" + equation("a=") + rectangle("23", "(다)", width, height)
-                 + "<hp:t>이다.</hp:t>")
-        tangent = equation("k=-rm tan it (") + rectangle("24", "(다)", width, height) + equation(")")
-        return table(paragraph("11", coordinates) + paragraph("12", value) + paragraph("13", tangent))
+    def test_june_reference_accepts_complete_native_equations(self):
+        content = paragraph("start", "<hp:t>20. 지문</hp:t>")
+        scripts = (
+            'm={beta} over {alpha}= {BOX{``` "(가)" ```}}',
+            'beta= {BOX{``` "(나)" ```}}',
+            '={beta} over {-1+log _{m} ` beta}= {BOX{``` "(다)" ```}}',
+        )
+        proof = ''.join(paragraph(str(i), equation(script)) for i, script in enumerate(scripts))
+        native_proofs = {}
+        self.assertEqual(findings(content + paragraph("frame", table(proof)), native_proofs=native_proofs), [])
+        self.assertEqual(native_proofs, {20: {"가", "나", "다"}})
 
-    def test_parenthesized_math_activates_compact_size_for_inline_siblings(self):
-        issues = findings(self.proof(3200, 1800))
-        self.assertEqual([item["label"] for item in issues], ["(가)", "(나)", "(다)", "(다)"])
-        self.assertEqual([item["bracketed"] for item in issues], [True, True, False, True])
-        self.assertTrue(all(item["code"] == "inline-proof-blank-size" for item in issues))
-        self.assertEqual(issues[2]["location"], "Contents/section0.xml tbl#10 p#12 rect#23")
-        self.assertEqual((issues[2]["width_pt"], issues[2]["height_pt"]), (32, 18))
+    def test_historical_box_commands_and_cursor_spacing_remain_valid(self):
+        scripts = (
+            '{BOX{``(가)``}}',
+            '{box{```` "(나)" ````}}',
+            '{BOX{{}^{it ^{it}} `````(가)````` _{it}}}',
+            'box{````{}^{it}^{it}(가){}_{it}````}',
+            '{BOX{~(가) _{`}^{{}^{`}} ~}} `',
+            'BOX{x+y}',
+        )
+        for script in scripts:
+            with self.subTest(script=script):
+                self.assertEqual(findings(paragraph("10", equation(script))), [])
 
-    def test_exact_compact_dimensions_pass(self):
-        self.assertEqual(findings(self.proof(2600, 1400)), [])
+    def test_native_box_matches_actual_adaptive_delimiters(self):
+        box = '{BOX{` "(가)" `}}'
+        for script in (f'B LEFT ( {box}, ` -sin a RIGHT )', f'k=-tan LEFT ( {box} RIGHT )',
+                       f'x=LEFT [ {box} RIGHT ]', f'x={{ {box} }}'):
+            with self.subTest(script=script):
+                self.assertEqual(findings(paragraph("10", equation(script))), [])
+        for script in (f'B({box}, ` -sin a)', f'k=-tan LEFT ( {box})',
+                       f'B LEFT ( {box}', f'x=LEFT [ {box}]'):
+            with self.subTest(script=script):
+                issues = findings(paragraph("10", equation(script)))
+                self.assertEqual([item["code"] for item in issues], ["proof-blank-box-delimiters"])
 
-    def test_standalone_and_unrelated_shapes_are_not_activated(self):
-        matching = equation("k=-rm tan it (") + rectangle("21", "(가)", 2600, 1400) + equation(")")
-        centered = paragraph("25", rectangle("31", "(나)"))
-        broken_line = paragraph("26", equation("a=") + "<hp:t><hp:lineBreak/></hp:t>"
-                                + rectangle("32", "(다)"))
-        chart_label = paragraph("27", equation("A(") + rectangle("33", "S") + equation(")"))
-        floating = paragraph("28", equation("A(") + rectangle("34", "(가)", inline="0") + equation(")"))
-        nested = table(paragraph("29", equation("a=") + rectangle("35", "(가)")), "30")
-        self.assertEqual(findings(table(paragraph("24", matching) + centered + broken_line
-                                       + chart_label + floating + nested)), [])
+    def test_rejects_malformed_native_label_only_in_clear_box_context(self):
+        for script in ('a=BOX "(가)"', 'a=BOX{"(가)"', 'a=BOX{"(가)"x}', 'a=BOX{"(가"}'):
+            with self.subTest(script=script):
+                issues = findings(paragraph("10", equation(script)))
+                self.assertEqual([item["code"] for item in issues], ["proof-blank-box-script"])
 
-    def test_equalities_without_matching_parentheses_are_not_activated(self):
-        equality = paragraph("11", equation("a=") + rectangle("21", "(가)", 2400, 1800))
-        unmatched = paragraph("12", equation("f(") + rectangle("22", "(나)")
-                              + equation(', g(x)+"literal)"'))
-        self.assertEqual(findings(table(equality + unmatched)), [])
+    def test_split_equation_fails_but_prose_blanks_and_complete_neighbors_pass(self):
+        box = equation('{BOX{` "(가)" `}}')
+        for content in (equation("a=") + box, box + equation("times b"),
+                        equation('a=BOX{"(가)"}') + equation("times b"),
+                        equation("B(") + box + equation(", -sin a)")):
+            self.assertEqual([r["code"] for r in findings(paragraph("10", content))], ["proof-blank-box-split"])
+        for content in (equation("a=2") + box, box + equation("b=1"),
+                        equation("A") + equation("=B"),
+                        '<hp:t>공차는 </hp:t>' + box + '<hp:t>이다.</hp:t>',
+                        equation("a=") + "<hp:t><hp:lineBreak/></hp:t>" + box):
+            self.assertEqual(findings(paragraph("10", content)), [])
 
-    def test_closer_can_follow_a_complete_nested_pair(self):
-        wrapped = equation("f LEFT (") + rectangle("21", "(가)") + equation(", g(x) RIGHT )")
-        self.assertEqual(len(findings(table(paragraph("11", wrapped)))), 1)
+    def test_former_label_shapes_tables_and_evidenced_bitmaps_fail(self):
+        labeled_picture = '<hp:pic id="55"><hp:shapeComment>(다)</hp:shapeComment></hp:pic>'
+        old_table = table(paragraph("24", "<hp:t>(나)</hp:t>"), "label")
+        cases = [
+            (equation("a=") + rectangle("21", "(가)"), "rect#21"),
+            (equation("B(") + old_table + equation(", b)"), "tbl#label"),
+            (labeled_picture + equation("times b"), "pic#55"),
+            (equation("{a=}") + equation('"(가)"', "bare"), "equation#bare"),
+        ]
+        for content, location in cases:
+            with self.subTest(location=location):
+                result = findings(paragraph("11", content))
+                self.assertEqual([item["code"] for item in result], ["proof-blank-native-box"])
+                self.assertTrue(result[0]["location"].endswith(location))
 
-    def test_relative_dimensions_are_not_print_sizes(self):
-        wrapped = (equation("f(") + rectangle("21", "(가)", 2600, 1400, relative="PARA")
-                   + equation(")"))
-        self.assertEqual(len(findings(table(paragraph("11", wrapped)))), 1)
+    def test_legacy_label_only_table_can_follow_an_operand_in_prior_paragraph(self):
+        old_table = ('<hp:tbl id="label"><hp:tr><hp:tc><hp:subList>'
+                     + paragraph("p", "<hp:t>(가)</hp:t>")
+                     + '</hp:subList></hp:tc><hp:tc/></hp:tr><hp:tr><hp:tc/><hp:tc/></hp:tr></hp:tbl>')
+        content = paragraph("first", equation("a=")) + paragraph("next", old_table)
+        self.assertEqual([item["code"] for item in findings(content)], ["proof-blank-native-box"])
 
-    def test_ordinary_parentheses_need_the_calibrated_baseline_with_compact_size(self):
-        opening = ordinary_equation("25", "rm B it (", 71)
-        closing = ordinary_equation("26", ", ` -rm sin it ` a)", 91)
-        wrapped = opening + rectangle("21", "(가)", 2600, 1400) + closing
-        issues = findings(table(paragraph("11", wrapped)))
-        self.assertEqual([item["code"] for item in issues], ["inline-proof-blank-baseline"])
-        self.assertTrue(issues[0]["location"].endswith("rect#21 equation#25"))
-        aligned = ordinary_equation("25", "rm B it (", 85) + rectangle("21", "(가)", 2600, 1400) + closing
-        self.assertEqual(findings(table(paragraph("11", aligned))), [])
+    def test_grouped_zero_extent_legacy_rectangles_are_detected_in_proof(self):
+        group = ('<hp:container id="55">' + rectangle("0", "(가)", "0") + rectangle("0", "(나)", "0")
+                 + rectangle("0", "귀납 가정에서 식을 얻는다.", "0") + '</hp:container>')
+        proof = paragraph("intro", "<hp:t>이를 증명한 것이다.</hp:t>") + paragraph("group", group)
+        result = findings(proof)
+        self.assertEqual([item["code"] for item in result], ["proof-blank-native-box"])
+        self.assertTrue(result[0]["location"].endswith("container#55"))
+        self.assertEqual(findings(paragraph("group", group)), [])
 
-    def test_dynamic_and_differently_sized_fragments_are_outside_baseline_calibration(self):
-        dynamic = ordinary_equation("25", "f LEFT (", 71) + rectangle("21", "(가)", 2600, 1400)
-        dynamic += ordinary_equation("26", ", g(x) RIGHT )", 71)
-        self.assertEqual(findings(table(paragraph("11", dynamic))), [])
-        tall = ordinary_equation("25", "rm B it (", 71) + rectangle("21", "(가)", 2600, 1400)
-        tall += ordinary_equation("26", ", ` -rm sin it ` a)", 71, height=1400)
-        self.assertEqual(findings(table(paragraph("11", tall))), [])
+    def test_prose_and_standalone_sibling_legacy_slots_fail_in_proof_frame(self):
+        cue = "<hp:t>공차는 </hp:t>" + rectangle("21", "(가)") + "<hp:t>이다.</hp:t>"
+        isolated = paragraph("22", rectangle("22", "(나)"))
+        content = paragraph("proof", table(paragraph("21", cue) + isolated))
+        result = findings(content)
+        self.assertEqual([item["label"] for item in result], ["(가)", "(나)"])
+        self.assertTrue(all(item["code"] == "proof-blank-native-box" for item in result))
 
-    def test_clearance_sums_the_two_outer_margins_for_measured_fragments(self):
-        opening = ordinary_equation("25", "rm  B  it (", 88, width=1152, right=56)
-        closing = ordinary_equation("26", ")", 88, width=500, left=56)
-        tight = opening + rectangle("21", "(가)", 2600, 1400, left=149, right=149) + closing
-        issues = findings(table(paragraph("11", tight)))
-        self.assertEqual([item["code"] for item in issues], ["inline-proof-blank-clearance"] * 2)
-        self.assertEqual([item["margin_pt"] for item in issues], [2.05, 2.05])
-        self.assertEqual([item["minimum_margin_pt"] for item in issues], [2.06, 2.06])
-        spaced = opening + rectangle("21", "(가)", 2600, 1400, left=150, right=150) + closing
-        self.assertEqual(findings(table(paragraph("11", spaced))), [])
-
-    def test_coordinate_margin_calibrated_only_to_first_print_is_flagged(self):
-        for point, width in (("B", 1152), ("D", 1210)):
-            with self.subTest(point=point):
-                opening = ordinary_equation("25", f"rm {point} it (", 88, width=width, right=56)
-                blank = rectangle("21", "(가)", 2600, 1400, left=70)
-                closing = ordinary_equation("26", ", ` -rm sin it ` a)", 88)
-                issues = findings(table(paragraph("11", opening + blank + closing)))
-                self.assertEqual([item["code"] for item in issues], ["inline-proof-blank-clearance"])
-                self.assertEqual(issues[0]["margin_pt"], 1.26)
-                self.assertEqual(issues[0]["minimum_margin_pt"], 2.06)
-
-    def test_clearance_skips_unmeasured_widths_scripts_and_explicit_spaces(self):
-        left = ordinary_equation("25", "rm B it (", 88, width=1153)
-        right = ordinary_equation("26", "` )", 88, width=500)
-        self.assertEqual(findings(table(paragraph("11", left + rectangle("21", "(가)", 2600, 1400)
-                                                   + right))), [])
+    def test_ordinary_labels_frames_and_unidentified_images_remain_outside_scope(self):
+        content = paragraph("1", "<hp:t>(가) 보기를 설명한다.</hp:t>")
+        content += paragraph("2", equation("a=2") + rectangle("22", "(나)"))
+        content += paragraph("3", equation("x=") + '<hp:pic id="55"/>')
+        framed = paragraph("4", table(paragraph("5", "<hp:t>(가) 조건은 다음과 같다.</hp:t>") +
+                                      paragraph("6", equation("x=2"))))
+        self.assertEqual(findings(content + framed), [])
 
 
 if __name__ == "__main__":

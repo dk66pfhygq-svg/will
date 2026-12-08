@@ -1,41 +1,112 @@
-"""Check compact editable proof blanks that share a box with parenthesized math."""
+"""Check native Hancom BOX labels for inference blanks in editable HWPX."""
 
 from collections import defaultdict
 import re
 
+from equation_style import group_closings
+from statistics_spacing import TOKEN
+
 
 PAR = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
-LABEL = re.compile(r"\([가나다라마바사아자차카타파하]\)")
-PAREN_TOKEN = re.compile(r'"[^"]*"|[()]')
-DYNAMIC_PAREN = re.compile(r"\b(?:LEFT|RIGHT)\b", re.IGNORECASE)
-COMPACT_WIDTH = 2600
-COMPACT_HEIGHT = 1400
-ORDINARY_BASELINE = 88
-BASELINE_TOLERANCE = 3
-# The minimum saved outer margins preserve a 2.5pt ink gap across Hancom print and reopen.
-# Match each measured equation control width before applying its margin requirement.
-CALIBRATED_CLEARANCE = {
-    ("left", "rm B it ("): (1152, 206),
-    ("left", "rm D it ("): (1210, 206),
-    ("right", ")"): (500, 206),
-}
+LABEL = re.compile(r'\([가나다라마바사아자차카타파하]\)|[A-Z]')
+QUESTION = re.compile(r"^\s*(\d+)\.(?:\s|$)")
+SPACING = {'`', '~', 'rm', 'it'}
+TRAILING_OPERATOR = {'=', '<', '>', '≤', '≥', '≠', 'leq', 'geq', 'neq',
+                     '+', '-', '*', '/', 'times', 'divide', 'bullet', 'over', '±', '×', '÷'}
+LEADING_OPERATOR = {'=', 'times', 'divide', 'bullet', 'over', '×', '÷', '^', '_'}
+PROSE_PROMPT = re.compile(r"(?:값은|개수는|공차는|좌표는|길이는|비는|계수는|넓이는|확률은)\s*[:：]?\s*$")
+PROSE_RESULT = re.compile(r"^(?:이다|이므로|이어서|으로|인|이 된다|가 된다)")
+PROOF_WORDING = re.compile(r"(?:증명한|증명하는|과정이|과정의|과정과)")
+CURSOR_MARK = re.compile(r"[\^_]\{(?:it|rm|\{\})*\}", re.IGNORECASE)
 
 
-def blank_label(rectangle):
-    position = rectangle.find(f"{PAR}pos")
-    if position is None or position.get("treatAsChar") not in {"1", "true"}:
-        return None
-    text_path = f"{PAR}drawText/{PAR}subList/{PAR}p/{PAR}run/{PAR}t"
-    label = "".join("".join(text.itertext()) for text in rectangle.findall(text_path)).strip()
-    return label if LABEL.fullmatch(label) else None
+def tokens_of(script):
+    return [match.group() for match in TOKEN.finditer(script)]
+
+
+def label_payload(tokens):
+    value = ''.join(token for token in tokens if token not in {'`', '~'})
+    while (clean := CURSOR_MARK.sub('', value)) != value:
+        value = clean
+    return value.replace('{}', '').strip('{}')
+
+
+def box_arguments(tokens, closings):
+    """Yield (command, argument end, label, valid) for actual BOX-label attempts."""
+    for command, token in enumerate(tokens):
+        if token.lower() != 'box':
+            continue
+        opening = command + 1
+        end = closings.get(opening)
+        grouped = end is not None and tokens[opening] == '{'
+        # For an incomplete group, recover only the immediate label, never a distant one.
+        payload = tokens[opening + 1:end] if grouped else tokens[opening:opening + 8]
+        material = label_payload(payload)
+        if material.startswith('"') and material.endswith('"'):
+            material = f'"{material[1:-1].strip()}"'
+        text = material.strip('"')
+        label = text if LABEL.fullmatch(text) else None
+        if not label:
+            prefix = re.match(r'^"?(\([가나다라마바사아자차카타파하]\))', material)
+            label = prefix[1] if prefix else None
+        if not label and (partial := re.fullmatch(r'"?(\([가나다라마바사아자차카타파하])"?', material)):
+            label = partial[1] + ')'
+        if label:
+            yield command, end, label, bool(grouped and material in {label, f'"{label}"'})
+
+
+def is_visible_pair(tokens, start, end):
+    return (tokens[start] in {'(', '['} or
+            (tokens[start] in {'{', '|'} and (start > 0 and tokens[start - 1].lower() == 'left'
+                                                or tokens[end - 1].lower() == 'right')))
+
+
+def adaptive_pair(tokens, start, end):
+    return (start > 0 and tokens[start - 1].lower() == 'left'
+            and tokens[end - 1].lower() == 'right')
+
+
+def unmatched_parenthesis(tokens, closings, command):
+    opens = set(closings)
+    closes = set(closings.values())
+    return (any(token in {'(', '['} and index not in opens for index, token in enumerate(tokens[:command]))
+            or any(token in {')', ']'} and index not in closes
+                   for index, token in enumerate(tokens[command + 1:], command + 1)))
+
+
+def check_equation(script):
+    if 'box' not in script.lower():
+        return set(), False, []
+    tokens = tokens_of(script)
+    closings = group_closings(tokens)
+    labels = set()
+    findings = []
+    standalone = False
+    for command, end, label, valid in box_arguments(tokens, closings):
+        if not valid:
+            findings.append(('proof-blank-box-script', label, '빈칸 표지가 하나의 BOX 중괄호 안에 온전히 들어가도록 입력하세요.'))
+            continue
+        labels.add(label)
+        remaining = tokens[:command] + tokens[end + 1:]
+        standalone = all(token.lower() in SPACING | {'{', '}'} for token in remaining)
+        pairs = [(start, closing) for start, closing in closings.items()
+                 if start < command < end < closing and is_visible_pair(tokens, start, closing)]
+        if (unmatched_parenthesis(tokens, closings, command)
+                or any(not adaptive_pair(tokens, start, closing) for start, closing in pairs)):
+            findings.append(('proof-blank-box-delimiters', label,
+                             '빈칸의 기존 바깥 괄호를 같은 수식의 LEFT·RIGHT 쌍으로 맞추세요.'))
+    return labels, standalone, findings
 
 
 def paragraph_items(paragraph):
     for run in paragraph.findall(f"{PAR}run"):
         for child in run:
-            # A line break inside <hp:t> must still separate neighboring controls.
-            if child.tag != f"{PAR}t" or len(child) or "".join(child.itertext()).strip():
+            if child.tag != f"{PAR}t" or len(child) or node_text(child).strip():
                 yield child
+
+
+def node_text(node):
+    return ''.join(node.itertext())
 
 
 def math_script(node):
@@ -44,139 +115,181 @@ def math_script(node):
     return ""
 
 
-def encloses_blank(before, after):
-    if not before.rstrip(" `\t\r\n").endswith("("):
-        return False
-    depth = 1
-    for token in PAREN_TOKEN.findall(after):
-        if token == "(":
-            depth += 1
-        elif token == ")":
-            depth -= 1
-            if depth == 0:
-                return True
+def prose(node):
+    return node_text(node).strip() if node is not None and node.tag == f"{PAR}t" else ""
+
+
+def meaningful_math(node):
+    tokens = [token.lower() for token in tokens_of(math_script(node)) if token.lower() not in SPACING]
+    while tokens and tokens[0] == '{' and group_closings(tokens).get(0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
+    return tokens
+
+
+def equation_continues(before, after):
+    left, right = meaningful_math(before), meaningful_math(after)
+    if left and left[-1] in TRAILING_OPERATOR:
+        return True
+    if right and right[0] in LEADING_OPERATOR:
+        return True
+    if left and right and left[-1] in {'(', '['}:
+        closings = group_closings(left + right)
+        return closings.get(len(left) - 1, -1) >= len(left)
     return False
 
 
-def containing_table(paragraph, parents):
+def one_cell_table(table):
+    rows = table.findall(f"{PAR}tr")
+    return len(rows) == 1 and len(rows[0].findall(f"{PAR}tc")) == 1
+
+
+def legacy_label(node):
+    """Recognize labeled frame objects, never infer bitmap contents from dimensions."""
+    if node is None:
+        return None
+    if node.tag == f"{PAR}pic":
+        texts = [node.get('alt', ''), node.get('description', ''),
+                 node.findtext(f"{PAR}shapeComment", "") or ""]
+        for text in texts:
+            if LABEL.fullmatch(text.strip()):
+                return text.strip()
+        return None
+    if node.tag == f"{PAR}rect":
+        layer = node.find(f"{PAR}drawText/{PAR}subList")
+    elif node.tag == f"{PAR}tbl":
+        layer = node
+    else:
+        return None
+    if layer is None or any(child is not layer and child.tag in {
+        f"{PAR}rect", f"{PAR}tbl", f"{PAR}pic", f"{PAR}equation", f"{PAR}container"
+    } for child in layer.iter()):
+        return None
+    text = ''.join(node_text(t) for t in layer.iter(f"{PAR}t")).strip()
+    return text if LABEL.fullmatch(text) else None
+
+
+def closest_frame(paragraph, parents):
     node = parents.get(paragraph)
-    while node is not None and node.tag != f"{PAR}tbl":
+    while node is not None:
+        if ((node.tag == f"{PAR}tbl" and one_cell_table(node))
+                or (node.tag == f"{PAR}rect" and node.find(f"{PAR}drawText") is not None)):
+            return node
         node = parents.get(node)
-    return node
+    return None
 
 
-def dimensions(rectangle):
-    size = rectangle.find(f"{PAR}sz")
-    if size is None:
-        return None, None, False
-    try:
-        width, height = int(size.get("width", "")), int(size.get("height", ""))
-    except ValueError:
-        return None, None, False
-    absolute = all(size.get(relation, "ABSOLUTE") == "ABSOLUTE"
-                   for relation in ("widthRelTo", "heightRelTo"))
-    return width, height, absolute
+def wording_slot(before, after):
+    return bool(PROSE_PROMPT.search(prose(before)) and PROSE_RESULT.match(prose(after)))
 
 
-def calibrated_fragment(equation):
-    size = equation.find(f"{PAR}sz")
-    return (equation.get("font") == "HancomEQN" and equation.get("version") == "Equation Version 60"
-            and equation.get("baseUnit") == "1100" and size is not None
-            and size.get("height") == "1268" and not DYNAMIC_PAREN.search(math_script(equation)))
+def treated_as_character(control):
+    position = control.find(f"{PAR}pos")
+    return position is not None and position.get('treatAsChar') in {'1', 'true'}
 
 
-def baseline_findings(location, label, delimiters, checked):
-    for fragment in delimiters:
-        if fragment in checked:
-            continue
-        checked.add(fragment)
-        baseline = fragment.get("baseLine", "")
-        if baseline.isdecimal() and abs(int(baseline) - ORDINARY_BASELINE) <= BASELINE_TOLERANCE:
-            continue
-        yield {
-            "code": "inline-proof-blank-baseline",
-            "location": f"{location} equation#{fragment.get('id', '없음')}",
-            "label": label,
-            "baseline": baseline or None,
-            "message": (f"{label} 상자에 붙은 일반 괄호의 수식 기준선을 {ORDINARY_BASELINE}로 조정하세요. "
-                        f"현재 값은 {baseline or '미지정'}입니다."),
-        }
+def group_labels(control):
+    if control.tag != f"{PAR}container":
+        return []
+    members = (child for group in control.iter(f"{PAR}container") for child in group
+               if child.tag in {f"{PAR}rect", f"{PAR}pic", f"{PAR}tbl"})
+    labels = [label for child in members if (label := legacy_label(child)) and label.startswith('(')]
+    return labels if len(set(labels)) >= 2 else []
 
 
-def outer_margin(node, side):
-    margins = node.find(f"{PAR}outMargin")
-    try:
-        return int(margins.get(side, "0")) if margins is not None else 0
-    except ValueError:
-        return 0
+def neighboring_item(paragraph, siblings, direction):
+    neighbor = siblings.get(paragraph)
+    if neighbor is None or neighbor.tag != f"{PAR}p" or any(
+        element.get(attribute) in {'1', 'true'}
+        for element in (paragraph, neighbor) for attribute in ('pageBreak', 'columnBreak')
+    ):
+        return None
+    items = list(paragraph_items(neighbor))
+    return items[0 if direction == 'next' else -1] if items else None
 
 
-def clearance_findings(location, label, blank, delimiters):
-    for side, fragment in zip(("left", "right"), delimiters):
-        script = " ".join(math_script(fragment).split())
-        profile = CALIBRATED_CLEARANCE.get((side, script))
-        if profile is None:
-            continue
-        control_width, minimum = profile
-        size = fragment.find(f"{PAR}sz")
-        if size.get("width") != str(control_width) or size.get("widthRelTo", "ABSOLUTE") != "ABSOLUTE":
-            continue
-        opposite = "right" if side == "left" else "left"
-        actual = outer_margin(blank, side) + outer_margin(fragment, opposite)
-        if actual < minimum:
-            yield {
-                "code": "inline-proof-blank-clearance",
-                "location": f"{location} equation#{fragment.get('id', '없음')}",
-                "label": label,
-                "margin_pt": actual / 100,
-                "minimum_margin_pt": minimum / 100,
-                "message": (f"{label} 상자와 괄호 사이의 양쪽 바깥 여백 합을 {minimum / 100:g}pt 이상으로 "
-                            f"조정하세요. 현재 {actual / 100:g}pt입니다."),
-            }
+def finding(code, member, paragraph, control, label, message):
+    pos = f"{member} p#{paragraph.get('id', '없음')}"
+    role = control.tag.rsplit('}', 1)[-1]
+    return {
+        'code': code, 'location': f"{pos} {role}#{control.get('id', '없음')}",
+        'label': label, 'message': f"{label} {message}",
+    }
 
 
-def audit_inline_proof_blanks(sections):
-    """Return size findings for (member path, parsed section element) pairs."""
+def audit_inline_proof_blanks(sections, *, native_proofs=None):
+    """Return editable-BOX findings and optionally collect labels for print review."""
     issues = []
     for name, section in sections:
         parents = {child: parent for parent in section.iter() for child in parent}
-        blanks_by_table = defaultdict(list)
+        previous = {}
+        following = {}
+        for parent in section.iter():
+            for before, after in zip(parent, list(parent)[1:]):
+                previous[after] = before
+                following[before] = after
+        framed_candidates = defaultdict(list)
+        recognized_proof_frames = set()
+        question = None
+        proof_wording = False
         for paragraph in section.iter(f"{PAR}p"):
             items = [None, *paragraph_items(paragraph), None]
-            for before, item, after in zip(items, items[1:], items[2:]):
-                if item is None or item.tag != f"{PAR}rect" or not (label := blank_label(item)):
+            first = next((item for item in items[1:-1]
+                          if item.tag not in {f"{PAR}ctrl", f"{PAR}secPr", f"{PAR}colPr"}), None)
+            if match := QUESTION.match(prose(first)):
+                question = int(match[1])
+                proof_wording = False
+            proof_wording |= any(PROOF_WORDING.search(prose(node)) for node in items)
+            frame = closest_frame(paragraph, parents)
+            for before, node, after in zip(items, items[1:], items[2:]):
+                if node is None:
                     continue
-                left, right = math_script(before), math_script(after)
-                if not (left or right):
+                own_paragraph = before is None and after is None
+                if own_paragraph:
+                    before = neighboring_item(paragraph, previous, 'previous')
+                    after = neighboring_item(paragraph, following, 'next')
+                if node.tag == f"{PAR}equation":
+                    script = math_script(node)
+                    labels, standalone, errors = check_equation(script)
+                    for code, label, message in errors:
+                        issues.append(finding(code, name, paragraph, node, label, message))
+                    if labels and frame is not None:
+                        recognized_proof_frames.add(frame)
+                        if native_proofs is not None and question is not None:
+                            native_proofs.setdefault(question, set()).update(
+                                label[1:-1] for label in labels if label.startswith('('))
+                    if labels and (standalone or not own_paragraph) and equation_continues(before, after):
+                        issues.append(finding('proof-blank-box-split', name, paragraph, node,
+                                              sorted(labels)[0], '수식의 나머지 기호와 하나의 BOX 수식 개체로 묶으세요.'))
+                    elif not labels and not errors:
+                        literal = label_payload(tokens_of(script)).strip('"')
+                        if literal.startswith('(') and LABEL.fullmatch(literal) and equation_continues(before, after):
+                            issues.append(finding('proof-blank-native-box', name, paragraph, node, literal,
+                                                  '따로 입력한 표지를 식 안의 BOX로 묶으세요.'))
                     continue
-                table = containing_table(paragraph, parents)
-                if table is not None:
-                    delimiters = (before, after) if encloses_blank(left, right) else ()
-                    blanks_by_table[table].append((paragraph, item, label, delimiters))
-        checked_fragments = set()
-        for table, blanks in blanks_by_table.items():
-            if not any(delimiters for _, _, _, delimiters in blanks):
+                if proof_wording and (labels := group_labels(node)):
+                    issues.append(finding('proof-blank-native-box', name, paragraph, node,
+                                          ', '.join(labels), '묶음 개체의 빈칸들을 편집 가능한 한글 수식 BOX로 조판하세요.'))
+                    continue
+                label = legacy_label(node)
+                literal = prose(node)
+                attached = bool((label or LABEL.fullmatch(literal)) and equation_continues(before, after))
+                if not label and attached:
+                    label = literal
+                if not label:
+                    continue
+                operand = attached or wording_slot(before, after)
+                record = (paragraph, node, label)
+                if operand:
+                    issues.append(finding('proof-blank-native-box', name, *record,
+                                          '별도 사각형·표·그림 대신 한글 수식의 BOX로 조판하세요.'))
+                    if frame is not None:
+                        recognized_proof_frames.add(frame)
+                elif frame is not None and node.tag != f"{PAR}pic" and treated_as_character(node):
+                    framed_candidates[frame].append(record)
+        for frame, records in framed_candidates.items():
+            if frame not in recognized_proof_frames:
                 continue
-            for paragraph, blank, label, delimiters in blanks:
-                width, height, absolute = dimensions(blank)
-                ids = (table.get("id", "없음"), paragraph.get("id", "없음"), blank.get("id", "없음"))
-                location = f"{name} tbl#{ids[0]} p#{ids[1]} rect#{ids[2]}"
-                if (width, height, absolute) == (COMPACT_WIDTH, COMPACT_HEIGHT, True):
-                    if delimiters and all(calibrated_fragment(fragment) for fragment in delimiters):
-                        issues.extend(baseline_findings(location, label, delimiters, checked_fragments))
-                        issues.extend(clearance_findings(location, label, blank, delimiters))
-                    continue
-                actual = (f"현재 {width / 100:g} × {height / 100:g}pt입니다."
-                          if width is not None else "현재 상자의 크기 값을 읽을 수 없습니다.")
-                if width is not None and not absolute:
-                    actual = "현재 상자에 상대 크기가 지정되어 있습니다."
-                issues.append({
-                    "code": "inline-proof-blank-size",
-                    "location": location,
-                    "label": label,
-                    "width_pt": width / 100 if width is not None else None,
-                    "height_pt": height / 100 if height is not None else None,
-                    "bracketed": bool(delimiters),
-                    "message": f"{label} 수식 빈칸 상자의 절대 크기를 26 × 14pt로 맞추세요. {actual}",
-                })
+            for record in records:
+                issues.append(finding('proof-blank-native-box', name, *record,
+                                      '증명 안의 빈칸을 편집 가능한 한글 수식 BOX로 조판하세요.'))
     return issues

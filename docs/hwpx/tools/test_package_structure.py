@@ -186,6 +186,18 @@ class PackageStructureTest(unittest.TestCase):
         self.write_package(section=section)
         self.assertEqual(self.issues(), set())
 
+    def test_package_gate_requires_native_box_in_an_identifiable_operand(self):
+        legacy = ('<hp:rect id="21"><hp:drawText><hp:subList>'
+                  '<hp:p id="22" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>(가)</hp:t></hp:run></hp:p>'
+                  '</hp:subList></hp:drawText><hp:pos treatAsChar="1"/></hp:rect>')
+        split = SECTION.replace('<hp:script>f(x)</hp:script>', '<hp:script>a=</hp:script>').replace(
+            '</hp:equation></hp:run>', f'</hp:equation>{legacy}</hp:run>', 1)
+        self.write_package(section=split)
+        self.assertIn('proof-blank-native-box', self.issues())
+        native = SECTION.replace('<hp:script>f(x)</hp:script>', '<hp:script>a= {BOX{``` "(가)" ```}}</hp:script>')
+        self.write_package(section=native)
+        self.assertEqual(self.issues(), set())
+
 
 if __name__ == "__main__":
     unittest.main()

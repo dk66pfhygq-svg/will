@@ -50,10 +50,10 @@ def file_identity(path):
         return {"path": str(path), "sha256": file_digest(handle, "sha256").hexdigest()}
 
 
-def check_hwpx(path, *, kind="exam"):
+def check_hwpx(path, *, kind="exam", native_proofs=None):
     from package_structure import audit_package
 
-    issues, scripts = audit_package(path, kind=kind)
+    issues, scripts = audit_package(path, kind=kind, native_proofs=native_proofs)
     package = check_result([asdict(issue) for issue in issues])
     if scripts is None:
         return {"package": package, "equations": {"status": "not_run"}}
@@ -78,7 +78,7 @@ def hancom_export(metadata):
                for field in ("creator", "producer"))
 
 
-def check_print(path, *, kind, first_folio, full_width_pages, expected=None):
+def check_print(path, *, kind, first_folio, full_width_pages, expected=None, native_proofs=None):
     try:
         import fitz
     except ImportError as error:
@@ -101,7 +101,8 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None):
         phases["print_layout"] = {**layout, **check_result(layout["issues"], reviews=layout["reviews"])}
         if kind == "exam":
             phases["line_flow"] = check_result(audit_line_flow(document))
-            proof = [item for page in document if (item := review_page(page)) is not None]
+            proof = [item for page in document
+                     if (item := review_page(page, native_proofs=native_proofs)) is not None]
             needs_review = [dict(item, message="증명 발문이 상자 아래에 들어가는지 한컴에서 확인")
                             for item in proof if item["status"] != KEEP_TWO_COLUMNS]
             phases["proof_followup"] = {**check_result([], reviews=needs_review), "measurements": proof}
@@ -120,7 +121,8 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
     if expected is not None and kind != "exam":
         raise ValueError("원본 문항대장 대조는 문제지에 적용합니다.")
     inputs = {"hwpx": file_identity(hwpx)}
-    phases = check_hwpx(hwpx, kind=kind)
+    native_proofs = {} if pdf is not None and kind == "exam" else None
+    phases = check_hwpx(hwpx, kind=kind, native_proofs=native_proofs)
     phases.update({name: {"status": "not_run"} for name in PHASE_NAMES if name not in phases})
     source = None
     if expected is not None:
@@ -141,7 +143,8 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
         inputs["pdf"] = file_identity(pdf)
         phases.update(check_print(pdf, kind=kind, first_folio=first_folio,
                                   full_width_pages=full_width_pages,
-                                  expected=source if source and "questions" in source else None))
+                                  expected=source if source and "questions" in source else None,
+                                  native_proofs=native_proofs))
     return {"kind": kind, "inputs": inputs, "checks": phases}
 
 

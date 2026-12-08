@@ -1,4 +1,4 @@
-"""Check saved HWPX package structure and objective HWPX-1.1.10 settings."""
+"""Check saved HWPX package structure and objective HWPX-1.1.11 settings."""
 
 import argparse
 from collections import Counter
@@ -335,7 +335,7 @@ def check_page_numbers(sections, issues):
             issues.append(Issue("hidden-page-number", name, "쪽 번호 숨기기가 설정된 쪽을 확인하세요."))
 
 
-def audit_package(path: Path, *, kind="exam"):
+def audit_package(path: Path, *, kind="exam", native_proofs=None):
     """Check the saved package and return scripts from its declared body sections."""
     if kind not in {"exam", "solution"}:
         raise ValueError(f"Unknown HWPX document kind: {kind}")
@@ -361,7 +361,8 @@ def audit_package(path: Path, *, kind="exam"):
             if kind == "exam":
                 for finding in audit_answer_flow((name, xml[name]) for name in sections):
                     issues.append(Issue(finding["code"], finding["location"], finding["message"]))
-            for finding in audit_inline_proof_blanks((name, xml[name]) for name in sections):
+            for finding in audit_inline_proof_blanks(((name, xml[name]) for name in sections),
+                                                     native_proofs=native_proofs):
                 issues.append(Issue(finding["code"], finding["location"], finding["message"]))
             check_page_numbers([(name, xml[name]) for name in sections], issues)
             scripts = [(name, node.get("id", ""), node.findtext(f"{PAR}script", ""))

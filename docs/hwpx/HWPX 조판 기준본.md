@@ -2,6 +2,11 @@
 
 수학 문제지를 조판할 때 원하는 지면 모양을 실제 한컴에서 비교할 수 있는 예시를 모은다. [조판 원칙서](HWPX_TYPESETTING_STANDARD.md)를 읽고 해당 유형의 예시를 참고해 조판한 뒤, 최종 HWPX를 열어 [조판 검수서](<HWPX 조판 검수서.md>)로 확인한다.
 
+## 추론 빈칸을 포함한 한글 수식
+
+- **2026년 6월 평가원 공통 20번, 6쪽** — 사용자 확인을 받은 `BOX` 조판이다. `(가)`, `(나)`, `(다)`를 각각 등식과 한 수식으로 편집한다. 한컴 저장·재열기에서 세 스크립트와 15쪽 출력을 대조했다. [6월 문제지 HWPX](https://drive.google.com/file/d/1VFlefecZbkcHC5kEIK6euCdeA8hvyXeN/view?usp=drivesdk)
+- **2026년 9월 평가원 공통 20번, 7쪽** — 좌표의 각 성분과 `tan`의 인수에 들어간 `BOX`를 바깥 가변 괄호와 같은 수식에 넣었다. [9월 문제지 HWPX](https://drive.google.com/file/d/1cGoaFW041Zl55rvRtspRmPcZ-5SkNssM/view?usp=drivesdk)
+
 ## 2027학년도 사관학교 수학 문제지
 
 - **조판 승인 기준판** — 사용자 확인, 2026-12-06 (한국 시간), MD5 `8ebf46f1dc53c94e70e01b64ddcec5b0`
