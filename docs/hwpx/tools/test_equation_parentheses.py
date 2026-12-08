@@ -2,6 +2,7 @@ import unittest
 
 from equation_parentheses import normalize_parentheses, parenthesis_edits, parenthesis_issues
 from equation_style import equation_issues
+from normalize_equations import normalize_equation
 
 
 class EquationParenthesesTest(unittest.TestCase):
@@ -57,6 +58,14 @@ class EquationParenthesesTest(unittest.TestCase):
         findings = list(equation_issues('( x + {1} over {2} )'))
         self.assertEqual(1, len(findings))
         self.assertIn('세로 분수의 범위를 감싸는 소괄호', findings[0])
+
+    def test_scaling_a_statistic_retains_the_terminal_x_space(self):
+        fixed = normalize_equation('rm E it (aX ` )')
+        self.assertEqual('rm E it LEFT ( aX ` " " RIGHT )', ' '.join(fixed.split()))
+        self.assertEqual(fixed, normalize_equation(fixed))
+        self.assertEqual([], list(equation_issues(fixed)))
+        self.assertTrue(any('백틱 한 개' in issue
+                            for issue in equation_issues(fixed.replace('`', ''))))
 
 
 if __name__ == '__main__':

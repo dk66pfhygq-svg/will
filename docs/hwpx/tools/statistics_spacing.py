@@ -1,7 +1,7 @@
 """Check the short Hancom equation space before a statistic's closing parenthesis."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 from xml.etree import ElementTree
@@ -21,6 +21,7 @@ class Spacing:
     operator: str
     offset: int
     marks: str
+    closing_offset: int = field(default=-1, compare=False)
 
     @property
     def conforms(self):
@@ -31,6 +32,10 @@ def ending_x(tokens, upright, groups, start, end):
     """Return the X token and intervening spacing commands for a plain ending."""
     if end > start and tokens[end - 1].upper() == 'RIGHT':
         end -= 1
+        # A single literal blank can restore the ink clearance lost when a
+        # short fixed parenthesis is converted to a scalable parenthesis.
+        if end - start >= 2 and tokens[end - 1] == '" "':
+            end -= 1
     marks = []
     while end > start:
         last = tokens[end - 1]
@@ -93,7 +98,7 @@ def terminal_x_spacings(script):
         result = ending_x(tokens, upright, groups, opening + 1, closing)
         if result:
             x, marks = result
-            yield Spacing(operator, matches[x].end() - 1, marks)
+            yield Spacing(operator, matches[x].end() - 1, marks, matches[closing].start())
 
 
 def hwpx_equations(path):
