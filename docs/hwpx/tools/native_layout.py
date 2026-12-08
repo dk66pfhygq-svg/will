@@ -161,6 +161,9 @@ def page_report(page, folio, kind, explicit_full_width):
     def review(code, **evidence):
         reviews.append({"page": page.number + 1, "code": code, **evidence})
 
+    if kind == "exam" and explicit_full_width:
+        issue("exam_full_width_forbidden", declared_full_width=True)
+
     if page.rotation:
         review("rotated_page", rotation=page.rotation)
         return {"page": page.number + 1, "layout": "unclassified"}, problems, reviews
@@ -192,7 +195,7 @@ def page_report(page, folio, kind, explicit_full_width):
     middle = (header.start + header.end) / 2 if header else width / 2
     if center and header and abs(center.position - middle) > EDGE_PT:
         issue("center_rule_misaligned", offset_pt=round(center.position - middle, 3))
-    if center and explicit_full_width:
+    if center and kind == "solution" and explicit_full_width:
         issue("divider_on_declared_full_width_page")
 
     top = header.position if header else height * 0.08
@@ -229,10 +232,18 @@ def page_report(page, folio, kind, explicit_full_width):
     body = body_text + [(tag, box) for tag, box in graphics if box.y1 > top + EDGE_PT]
     if not any(box.y0 < end - EDGE_PT for _, box in body):
         issue("empty_body")
+    width_evidence = body if kind == "exam" else body_text
+    spans_midpoint = any(crosses(box, middle) and box.y0 < end for _, box in width_evidence)
     if center:
         layout = "two_columns"
-    elif explicit_full_width or any(crosses(box, middle) and box.y0 < end for _, box in body_text):
-        layout = "full_width" if explicit_full_width else "observed_full_width"
+    elif kind == "exam":
+        layout = "observed_full_width" if spans_midpoint else "unclassified"
+        if not explicit_full_width:
+            issue("exam_full_width_forbidden" if spans_midpoint else "center_rule_missing")
+    elif explicit_full_width:
+        layout = "full_width"
+    elif spans_midpoint:
+        layout = "observed_full_width"
     else:
         layout = "unclassified"
         review("column_layout_not_measurable")
@@ -242,7 +253,9 @@ def page_report(page, folio, kind, explicit_full_width):
             issue("body_below_footer", object=tag, bbox_pt=box_values(box), footer_y_pt=end)
         # A solution's quick answer table can legitimately span the two
         # columns above the start of the actual divider.
-        if center and box.y1 > center.start + EDGE_PT and box.y0 < center.end - EDGE_PT:
+        if center and box.y0 < center.end - EDGE_PT and (
+            kind == "exam" or box.y1 > center.start + EDGE_PT
+        ):
             if crosses(box, center.position):
                 issue("body_crosses_divider", object=tag, bbox_pt=box_values(box),
                       divider_x_pt=center.position)
@@ -306,7 +319,7 @@ def main():
     parser.add_argument("--kind", choices=("exam", "solution"), default="exam")
     parser.add_argument("--first-folio", type=int, default=1)
     parser.add_argument("--full-width-page", type=int, default=[], action="append",
-                        help="record an approved full-width physical page (repeatable)")
+                        help="record an approved full-width physical page of a solution (repeatable)")
     args = parser.parse_args()
     reports = []
     for path in args.pdf:

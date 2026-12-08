@@ -69,6 +69,56 @@ def gap_is(script, matches, start, stop, expected):
     return script[matches[start].start():matches[stop - 1].end()] == expected
 
 
+def parenthesis_operator(tokens, opening):
+    operator = opening - 1
+    if operator >= 0 and tokens[operator].lower() == 'left':
+        operator -= 1
+    while operator >= 0 and tokens[operator].lower() in SPACING | STYLE:
+        operator -= 1
+    return operator
+
+
+def conditional_probability_edits(script, matches, tokens, ends, italic):
+    """Locate incorrect gaps at an unambiguous conditioning bar in upright P(...)."""
+    for opening, closing in ends.items():
+        if tokens[opening] != '(':
+            continue
+        operator = parenthesis_operator(tokens, opening)
+        if operator < 0 or tokens[operator] != 'P' or italic[operator]:
+            continue
+        start = opening + 1
+        stop = closing - (tokens[closing - 1].lower() == 'right')
+        # Braces used solely to group the argument are invisible. Printed braces are not.
+        while tokens[start] == '{' and ends.get(start) == stop - 1:
+            start += 1
+            stop -= 1
+        direct = list(top_level(ends, start, stop))
+        bars = [index for index in direct if tokens[index].lower() in {'vert', '|'} and index not in ends]
+        if len(bars) != 1:
+            continue  # Pairs of absolute-value bars and ambiguous ungrouped mixtures.
+        separator = bars[0]
+        before = separator
+        while before > start and tokens[before - 1] in SPACING:
+            before -= 1
+        after = next_nonspace(tokens, separator + 1)
+        if before == start or after >= stop:
+            continue
+        if (gap_is(script, matches, before, separator, '`')
+                and gap_is(script, matches, separator + 1, after, '`')):
+            continue
+        yield matches[before - 1].end(), matches[after].start(), f' ` {tokens[separator]} ` '
+
+
+def fix_conditional_probability_spacing(script):
+    """Fix only the recognized script gaps; callers must remeasure the equation width."""
+    matches = list(TOKEN.finditer(script))
+    tokens = [match[0] for match in matches]
+    edits = conditional_probability_edits(script, matches, tokens, group_closings(tokens), list(italic_tokens(tokens)))
+    for start, stop, replacement in sorted(edits, reverse=True):
+        script = script[:start] + replacement + script[stop:]
+    return script
+
+
 def mean_and_complement_issues(script, matches, tokens, ends, italic):
     means = set()
     complements = {}
@@ -104,9 +154,7 @@ def mean_and_complement_issues(script, matches, tokens, ends, italic):
         if tokens[opening] != '(' or not opening:
             continue
         scalable_start = tokens[opening - 1].lower() == 'left'
-        operator = opening - 1 - scalable_start
-        while operator >= 0 and tokens[operator].lower() in SPACING | STYLE:
-            operator -= 1
+        operator = parenthesis_operator(tokens, opening)
         if operator < 0:
             continue
         name = tokens[operator]
@@ -370,6 +418,8 @@ def equation_issues(script):
     ends = group_closings(tokens)
     italic = list(italic_tokens(tokens))
     yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
+    for _ in conditional_probability_edits(script, matches, tokens, ends, italic):
+        yield '조건부확률의 조건 구분 막대 양쪽에 백틱 한 개씩 필요'
     yield from fraction_issues(tokens, ends)
     yield from delimiter_issues(script, matches, tokens, ends, italic)
     yield from function_issues(script, matches, tokens, ends, italic)

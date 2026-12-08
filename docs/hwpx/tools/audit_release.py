@@ -26,11 +26,14 @@ PHASE_NAMES = {
 STATUS_NAMES = {"pass": "표시 사항 없음", "fail": "실패", "review": "검토 필요",
                 "not_run": "미실시", "not_applicable": "해당 없음"}
 BLOCKING = {"fail", "review"}
-LINE_FINDINGS = {
+PRINT_FINDINGS = {
     "split_score": "배점이 다른 줄로 갈라짐",
     "isolated_score": "배점만 한 줄에 남음",
     "orphan_condition_opener": "줄 끝에 조건 도입부만 남음",
     "short_ending": "짧은 발문 끝부분이 홀로 남음",
+    "exam_full_width_forbidden": "문제지에 전폭 배치를 사용할 수 없음",
+    "center_rule_missing": "문제지의 중앙 세로선이 빠짐",
+    "body_crosses_divider": "문항 본문이나 개체가 두 단을 가로지름",
 }
 
 
@@ -151,7 +154,7 @@ def report_text(report):
             location = item.get("location") or (f'{item["page"]}쪽' if "page" in item else "")
             question = f'{item["question"]}번' if item.get("question") is not None else ""
             code = item.get("code") or item.get("issue")
-            message = item.get("message") or LINE_FINDINGS.get(code, code) or str(item)
+            message = item.get("message") or PRINT_FINDINGS.get(code, code) or str(item)
             evidence = item.get("text") or item.get("script") or ""
             print("  " + " · ".join(value for value in (location, question, message, evidence) if value))
 
@@ -164,7 +167,7 @@ def main():
     parser.add_argument("--kind", choices=("exam", "solution"), default="exam")
     parser.add_argument("--first-folio", type=int, default=1)
     parser.add_argument("--full-width-page", type=int, action="append", default=[],
-                        help="Physical page explicitly approved for full-width layout")
+                        help="Physical page explicitly approved for full width in a solution PDF")
     parser.add_argument("--json", action="store_true", help="Include input hashes and measurements")
     args = parser.parse_args()
     if args.first_folio < 1 or any(page < 1 for page in args.full_width_page):

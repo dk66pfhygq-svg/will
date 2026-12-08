@@ -4,7 +4,7 @@ import unittest
 from xml.etree.ElementTree import Element, SubElement, tostring
 from zipfile import ZipFile
 
-from equation_style import equation_issues, require_equation_style
+from equation_style import equation_issues, fix_conditional_probability_spacing, require_equation_style
 
 
 class EquationStyleTest(unittest.TestCase):
@@ -85,7 +85,7 @@ class EquationStyleTest(unittest.TestCase):
                  '{1} over {LEFT | ` f(t) ` RIGHT |}',
                  'LEFT | vec {rm OA}+vec {rm BC} RIGHT |',
                  'LEFT | matrix{a & b # c & d} RIGHT |', 'LEFT || v RIGHT ||',
-                 'rm P it LEFT ( B vert A RIGHT )')
+                 'rm P it LEFT ( B ` vert ` A RIGHT )')
         for script in valid:
             with self.subTest(script=script):
                 self.assertEqual([], list(equation_issues(script)))
@@ -96,6 +96,42 @@ class EquationStyleTest(unittest.TestCase):
         self.assert_rule('LEFT | ` {x_{2}} over {x_{1}} RIGHT |', '세로 분수를 감싸는 절댓값')
         self.assert_rule('vert {x_{2}} over {x_{1}} vert', '세로 분수를 감싸는 절댓값')
         self.assert_rule('LEFT | ` vert x vert + a ` RIGHT |', '일반 스칼라 절댓값')
+
+    def test_conditional_probability_bar_requires_one_short_space_on_each_side(self):
+        # 2026년 9월 평가원 확률과 통계 24번.
+        before = ('rm P it LEFT ( B vert A RIGHT )={2} over {3}, ` '
+                  'rm P it LEFT ( A^{C} ` RIGHT )={2} over {5}')
+        after = before.replace('B vert A', 'B ` vert ` A')
+        self.assert_rule(before, '조건부확률의 조건 구분 막대')
+        self.assertEqual([], list(equation_issues(after)))
+        self.assertEqual(after, fix_conditional_probability_spacing(before))
+        self.assertEqual(after, fix_conditional_probability_spacing(after))
+
+        for bar in ('B|A', 'B ~ | `` A', 'B `` vert ` A', 'B ` VERT A'):
+            script = f'rm P it ({bar})'
+            with self.subTest(script=script):
+                self.assert_rule(script, '조건부확률의 조건 구분 막대')
+                corrected = fix_conditional_probability_spacing(script)
+                self.assertEqual([], list(equation_issues(corrected)))
+                self.assertEqual(corrected, fix_conditional_probability_spacing(corrected))
+        self.assertEqual('rm P it (A ` vert ` B)+rm P it (B ` | ` A)',
+                         fix_conditional_probability_spacing('rm P it (A vert B)+rm P it (B|A)'))
+        self.assertEqual('rm P it ({A ` vert ` B})', fix_conditional_probability_spacing('rm P it ({A vert B})'))
+
+    def test_conditioning_bar_excludes_absolute_values_and_nested_set_builders(self):
+        for script in ('rm P it (vert ` Z `` vert LEQ 1.96)',
+                       'rm P it (LEFT | ` X ` RIGHT | LEQ 1)',
+                       'rm P it (X in LEFT { x ` vert ` x>0 RIGHT })',
+                       'rm P it (1,` 2)', 'it P(B vert A)', 'rm A vert B',
+                       'rm P it (A vert )', 'rm P it ( vert A)',
+                       '"rm P it (A vert B)"'):
+            with self.subTest(script=script):
+                self.assertFalse(any('조건부확률' in issue for issue in equation_issues(script)))
+                self.assertEqual(script, fix_conditional_probability_spacing(script))
+        self.assertEqual('rm P it (X in LEFT { x ` vert ` x>0 RIGHT } ` vert ` A)',
+                         fix_conditional_probability_spacing('rm P it (X in LEFT { x ` vert ` x>0 RIGHT } vert A)'))
+        self.assertEqual('rm P it (LEFT | ` Z `` RIGHT | LEQ 1 ` vert ` A)',
+                         fix_conditional_probability_spacing('rm P it (LEFT | ` Z `` RIGHT | LEQ 1 vert A)'))
 
     def test_fraction_group_and_parenthesis_scope(self):
         for script in ('{Q(1)} over {R(3)}', 'LEFT ( x + {1} over {2} RIGHT ) (x^{2}+1)',

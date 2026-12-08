@@ -106,6 +106,26 @@ class PackageStructureTest(unittest.TestCase):
         self.assertEqual(report["equations"]["status"], "fail")
         self.assertEqual(report["equations"]["issues"][0]["location"], "Contents/exam.xml #6")
 
+    def test_saved_split_rational_prompt_fails_package_audit(self):
+        definition = (
+            '<hp:run charPrIDRef="0"><hp:t>확률은 </hp:t>'
+            '<hp:equation id="20" font="HancomEQN" baseUnit="1100">'
+            '<hp:script>{q} over {p}</hp:script></hp:equation><hp:t>이다.</hp:t></hp:run>'
+        )
+        request = (
+            '<hp:run charPrIDRef="0"><hp:equation id="21" font="HancomEQN" baseUnit="1100">'
+            '<hp:script>p+q</hp:script></hp:equation>'
+            '<hp:t>의 값을 구하시오. [4점]</hp:t></hp:run>'
+        )
+        start = '<hp:p id="21" paraPrIDRef="0">'
+        next_paragraph = '<hp:p id="2" paraPrIDRef="1" styleIDRef="0">'
+        split = SECTION.replace(next_paragraph, start + definition + '</hp:p>'
+                                + '<hp:p id="22" paraPrIDRef="0">' + request + '</hp:p>' + next_paragraph)
+        self.write_package(section=split)
+        self.assertEqual(self.issues(), {"split-rational-answer-flow"})
+        self.write_package(section=split.replace('</hp:p><hp:p id="22" paraPrIDRef="0">', ''))
+        self.assertEqual(self.issues(), set())
+
     def test_archive_xml_and_missing_member(self):
         self.path.write_bytes(b"not a zip")
         self.assertEqual(self.issues(), {"archive"})

@@ -115,29 +115,61 @@ class NativeLayoutTests(unittest.TestCase):
         self.assertEqual(report["reviews"], [])
         self.assertAlmostEqual(report["pages"][0]["divider"]["start"], 170, places=2)
 
-    def test_full_width_exception_and_ambiguous_missing_divider(self):
+    def test_exam_requires_divider_even_on_an_empty_right_column(self):
         with fitz.open() as document:
             print_page(document, center_start=None)
             report = audit_document(document)
             declared = audit_document(document, full_width_pages=[1])
-        self.assertEqual(report["reviews"][0]["code"], "column_layout_not_measurable")
-        self.assertEqual(declared["issues"], [])
+        self.assertEqual(issue_codes(report), {"center_rule_missing"})
+        self.assertEqual(report["reviews"], [])
+        self.assertEqual(issue_codes(declared), {"exam_full_width_forbidden"})
         self.assertEqual(declared["reviews"], [])
-        self.assertEqual(declared["pages"][0]["layout"], "full_width")
+        self.assertIsNone(declared["pages"][0]["divider"])
 
     def test_observed_full_width_body_without_divider(self):
         with fitz.open() as document:
             page = print_page(document, center_start=None, body=False)
             page.insert_text((36, 85), "A long piece of body text spans the usual column division. " * 2)
             report = audit_document(document)
-        self.assertEqual(report["issues"], [])
+        self.assertEqual(issue_codes(report), {"exam_full_width_forbidden"})
         self.assertEqual(report["reviews"], [])
         self.assertEqual(report["pages"][0]["layout"], "observed_full_width")
 
-    def test_deliberate_full_width_with_divider_is_inconsistent(self):
+    def test_observed_full_width_graphic_without_divider(self):
+        with fitz.open() as document:
+            page = print_page(document, center_start=None, body=False)
+            page.draw_rect((31, 86, 564, 153), width=0.33)
+            report = audit_document(document)
+        self.assertEqual(issue_codes(report), {"exam_full_width_forbidden"})
+        self.assertEqual(report["pages"][0]["layout"], "observed_full_width")
+
+    def test_exam_rejects_divider_starting_below_full_width_body_content(self):
+        with fitz.open() as document:
+            page = print_page(document, center_start=170, body=False)
+            page.draw_rect((31, 86, 564, 153), width=0.33)
+            page.insert_text((31, 185), "Problem text")
+            report = audit_document(document)
+        self.assertEqual(issue_codes(report), {"body_crosses_divider"})
+
+    def test_exam_cannot_declare_full_width_when_divider_is_present(self):
         with fitz.open() as document:
             print_page(document)
             report = audit_document(document, full_width_pages=[1])
+        self.assertEqual(issue_codes(report), {"exam_full_width_forbidden"})
+        self.assertEqual(report["pages"][0]["layout"], "two_columns")
+
+    def test_solution_full_width_declaration_still_supported(self):
+        with fitz.open() as document:
+            print_page(document, center_start=None)
+            report = audit_document(document, kind="solution", full_width_pages=[1])
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["reviews"], [])
+        self.assertEqual(report["pages"][0]["layout"], "full_width")
+
+    def test_solution_full_width_declaration_with_divider_is_inconsistent(self):
+        with fitz.open() as document:
+            print_page(document)
+            report = audit_document(document, kind="solution", full_width_pages=[1])
         self.assertEqual(issue_codes(report), {"divider_on_declared_full_width_page"})
 
 
