@@ -11,24 +11,53 @@ from statistics_spacing import TOKEN
 
 PIXELS_PER_PT = 6
 DARK = 150
-FRACTION_COMP = re.compile(r'[a-z0-9]|sqrt|[{}()+.^_-]')
+FRACTION_COMP = re.compile(r'[a-z0-9π]|pi|sqrt|[{}()+.^_-]')
+FRACTION_SHAPE = ['{', 'over', '{']
 
 
-def simple_fraction(script):
+def fraction_scope(script):
+    """Locate one fraction in the verified native choice forms."""
     tokens = [match.group().lower() for match in TOKEN.finditer(script)
               if match.group() not in {'`', '~'}]
     if tokens.count('over') != 1:
-        return False
+        return None
     if parse_value(script, equation=True) is not None:
-        return True
+        return 'whole'
     while tokens and tokens[0] == '{' and group_closings(tokens).get(0) == len(tokens) - 1:
         tokens = tokens[1:-1]
-    if tokens and tokens[0] in {'+', '-'}:
+    signed = bool(tokens and tokens[0] in {'+', '-'})
+    if signed:
         tokens = tokens[1:]
     groups = group_closings(tokens)
-    shape = [tokens[index] for index in top_level(groups, 0, len(tokens))]
-    return shape == ['{', 'over', '{'] and all(
-        token == 'over' or FRACTION_COMP.fullmatch(token) for token in tokens)
+    if any(token in {'{', '('} and index not in groups for index, token in enumerate(tokens)):
+        return None
+    heads = list(top_level(groups, 0, len(tokens)))
+    shape = [tokens[index] for index in heads]
+    if shape == FRACTION_SHAPE and fraction_components(tokens):
+        return 'whole'
+    if signed:
+        return None
+    # In a product such as (1/3) ln 2, the rule belongs to the left factor.
+    if shape[:3] == FRACTION_SHAPE and len(heads) > 3:
+        tail = heads[3]
+        digits = ''.join(tokens[tail + 1:])
+        if tokens[tail] == 'ln' and re.fullmatch(r'[0-9]+', digits) and fraction_components(tokens[:tail]):
+            return 'left'
+    # For e raised to an integer minus a fraction, the rule belongs to the final term.
+    if shape[-3:] == FRACTION_SHAPE:
+        start = heads[-3]
+        if re.fullmatch(r'e\^\{[0-9]+\}-', ''.join(tokens[:start])) and fraction_components(tokens[start:]):
+            return 'right'
+    return None
+
+
+def fraction_components(tokens):
+    return all(token == 'over' or FRACTION_COMP.fullmatch(token) for token in tokens)
+
+
+def simple_fraction(script):
+    """Recognize a choice whose entire value is a vertical fraction."""
+    return fraction_scope(script) == 'whole'
 
 
 def glyphs(page):
@@ -73,19 +102,15 @@ def longest_run(columns):
     return max(longest, previous - start + 1)
 
 
-def fraction_rule_center(page, box, *, outer_sign=False):
+def fraction_rule_center(page, box, *, outer_sign=False, scope='whole'):
     origin, rows = dark_rows(page, box)
     if not rows:
         return None
-    if outer_sign:
-        columns = sorted({x for _, cols in rows for x in cols})
-        right = next((after for before, after in zip(columns, columns[1:])
-                      if after - before > PIXELS_PER_PT / 2), None)
-        if right is None:
+    if scope != 'whole' or outer_sign:
+        # A separately printed term must have a gap in the horizontal ink projection.
+        rows = isolated_fraction_rows(rows, scope)
+        if not rows:
             return None
-        # The leading sign occupies a separate horizontal band from the fraction.
-        rows = [(y, right_cols) for y, cols in rows
-                if (right_cols := [x for x in cols if x >= right])]
     top, bottom = rows[0][0], rows[-1][0]
     ink_width = max(cols[-1] for _, cols in rows) - min(cols[0] for _, cols in rows) + 1
     candidates = [(y, longest_run(cols)) for y, cols in rows
@@ -100,7 +125,24 @@ def fraction_rule_center(page, box, *, outer_sign=False):
     rule = [y for y, width in candidates if width >= 0.89 * peak]
     if rule[-1] - rule[0] + 1 != len(rule) or len(rule) > PIXELS_PER_PT * 2:
         return None
+    if scope != 'whole' and min(rule[0] - top, bottom - rule[-1]) < 3 * PIXELS_PER_PT:
+        return None
     return (origin + (rule[0] + rule[-1] + 1) / 2) / PIXELS_PER_PT
+
+
+def isolated_fraction_rows(rows, scope):
+    columns = sorted({x for _, cols in rows for x in cols})
+    gaps = [(before, after) for before, after in zip(columns, columns[1:])
+            if after - before > PIXELS_PER_PT / 2]
+    if not gaps:
+        return []
+    if scope == 'left':
+        left, right = columns[0], gaps[0][0]
+    else:
+        # The rightmost band is the final fraction. For a signed whole fraction,
+        # remove the first band occupied by the separate leading sign.
+        left, right = gaps[-1 if scope == 'right' else 0][1], columns[-1]
+    return [(y, kept) for y, cols in rows if (kept := [x for x in cols if left <= x <= right])]
 
 
 def audit_choice_fraction_alignment(document, equations, *, tolerance_pt=1.0):
@@ -115,7 +157,8 @@ def audit_choice_fraction_alignment(document, equations, *, tolerance_pt=1.0):
     findings = []
     for equation in equations:
         marker = equation.get('marker')
-        if marker not in tuple(MARKERS) or not simple_fraction(equation['script']):
+        script = equation['script']
+        if marker not in tuple(MARKERS) or not (scope := fraction_scope(script)):
             continue
         number = equation['page']
         page = document[number - 1]
@@ -131,7 +174,7 @@ def audit_choice_fraction_alignment(document, equations, *, tolerance_pt=1.0):
             continue
         glyph = matches[0]
         center = marker_center(page, glyph)
-        bar = fraction_rule_center(page, box, outer_sign=equation['script'].lstrip().startswith(('+', '-', '−')))
+        bar = fraction_rule_center(page, box, scope=scope, outer_sign=script.lstrip().startswith(('+', '-', '−')))
         if center is None or bar is None or abs(bar - center) <= tolerance_pt:
             continue
         findings.append(dict(
@@ -141,5 +184,6 @@ def audit_choice_fraction_alignment(document, equations, *, tolerance_pt=1.0):
             message=f'{marker} 원문자 중심과 주 분수선 높이가 어긋남',
             marker_center_pt=round(center, 2), fraction_rule_pt=round(bar, 2),
             delta_pt=round(bar - center, 2), marker_bbox_pt=list(glyph), equation_bbox_pt=list(box),
+            fraction_scope=scope,
         ))
     return findings

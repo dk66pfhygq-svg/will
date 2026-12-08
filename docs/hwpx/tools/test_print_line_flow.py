@@ -66,6 +66,26 @@ class PrintLineFlowTests(unittest.TestCase):
         self.assertEqual(finding["issue"], "short_ending")
         self.assertEqual(finding["text"], "시오. [4점]")
 
+    def test_short_question_ending_is_detected_before_a_complete_condition(self):
+        _, page = self.make_page()
+        self.text(page, 31, 112, "두 상수의 곱의 값")
+        self.text(page, 31, 134, "은? (단, ")
+        self.image(page, fitz.Rect(112, 124, 129, 136))
+        self.text(page, 131, 134, "는 상수이다.) [2점]")
+        self.text(page, 31, 155, "값은? (단, 양수이다.) [2점]")
+        finding, = review_page(page)
+        self.assertEqual(finding["issue"], "short_ending")
+        self.assertEqual(finding["text"], "은? (단, 는 상수이다.) [2점]")
+
+    def test_imperative_last_syllable_needs_its_previous_context(self):
+        _, page = self.make_page()
+        self.text(page, 31, 112, "그 값을 구하시")
+        self.text(page, 31, 134, "오. [4점]")
+        self.text(page, 31, 155, "다음 문항에 답한다")
+        self.text(page, 31, 176, "오. [4점]")
+        finding, = review_page(page)
+        self.assertEqual((finding["issue"], finding["baseline_pt"]), ("short_ending", 134.0))
+
     def test_full_width_stem_and_score_share_one_physical_line(self):
         _, page = self.make_page(two_columns=False)
         self.text(page, 228, 112, "어떤 값인가?")
@@ -83,10 +103,28 @@ class PrintLineFlowTests(unittest.TestCase):
     def test_short_connective_fragment_and_right_column_question_continuation(self):
         _, page = self.make_page()
         self.text(page, 315, 112, "극소이")
-        self.text(page, 315, 134, "고, 극댓값")
+        self.text(page, 315, 134, "고, 극댓값 ")
+        self.image(page, fitz.Rect(392, 124, 410, 136))
+        self.text(page, 412, 134, "을 가질 때, 값은?")
         finding, = review_page(page)
         self.assertEqual((finding["issue"], finding["question"], finding["text"]),
-                         ("short_ending", 20, "고, 극댓값"))
+                         ("short_ending", 20, "고, 극댓값 을 가질 때, 값은?"))
+
+    def test_connective_at_line_start_can_introduce_an_inline_formula(self):
+        _, page = self.make_page()
+        self.text(page, 31, 112, "말판이 있")
+        self.text(page, 31, 134, "고, 숫자 ")
+        self.image(page, fitz.Rect(87, 124, 94, 136))
+        self.text(page, 96, 134, "이 적혀 있는 칸에 말이 놓여 있다.")
+        self.text(page, 31, 156, "함수가 연속이")
+        self.text(page, 31, 178, "고, ")
+        self.image(page, fitz.Rect(61, 168, 77, 180))
+        self.text(page, 79, 178, "이다.")
+        self.text(page, 31, 200, "말판이 또 있")
+        self.text(page, 31, 222, "고, 숫자 이 적혀 있는 칸")
+        self.image(page, fitz.Rect(370, 212, 380, 224))
+        finding, = review_page(page)
+        self.assertEqual((finding["issue"], finding["baseline_pt"]), ("short_ending", 222.0))
 
 
 if __name__ == "__main__":

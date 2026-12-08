@@ -17,7 +17,10 @@ SCORE_HEAD = re.compile(r"\[\s*(?:\d{1,2}\s*(?:점\s*)?)?$")
 SCORE_TAIL = re.compile(r"^\s*(?:\d{1,2}\s*)?(?:점\s*)?\]")
 CONDITION = re.compile(r"\(\s*단\s*,\s*$")
 ENDING = re.compile(r"(?:다|라|은|는|이|가|을|를|시오)[.?!。]\)?(?:\s*\[\s*\d{1,2}\s*점\s*\])?")
+QUESTION_ENDING_WITH_CONDITION = re.compile(r"(?:은|는)\?\s*\(\s*단\s*,.*\)\s*" + SCORE.pattern)
+IMPERATIVE_ENDING = re.compile(r"오[.。]\s*" + SCORE.pattern)
 CONNECTIVE = re.compile(r"고[,，]")
+CONNECTIVE_FORMULA = re.compile(r"(고[,，](?:\s+숫자)?)\s*(?=\S)")
 QUESTION = re.compile(r"(\d{1,3})\.")
 BASELINE_TOLERANCE_PT = 0.28
 
@@ -29,6 +32,7 @@ class PrintLine:
     bounds: fitz.Rect
     text: str
     size: float
+    glyph_spans: tuple[tuple[float, float], ...]
 
 
 def printed_body(page):
@@ -83,32 +87,54 @@ def make_line(column, baseline, row):
     for _, _, ch, _ in chars:
         if ch["c"].strip():
             bounds |= fitz.Rect(ch["bbox"])
-    return PrintLine(column, baseline, bounds,
-                     "".join(ch["c"] for _, _, ch, _ in chars).strip(), max(g[3] for g in chars))
+    text = "".join(ch["c"] for _, _, ch, _ in chars)
+    start, stop = len(text) - len(text.lstrip()), len(text.rstrip())
+    spans = tuple((ch["bbox"][0], ch["bbox"][2]) for _, _, ch, _ in chars for _ in ch["c"])
+    return PrintLine(column, baseline, bounds, text[start:stop], max(g[3] for g in chars), spans[start:stop])
+
+
+def line_images(line, images, axis):
+    math_axis = line.baseline - 0.23 * line.size
+    for image in images:
+        column = int(axis is not None and (image.x0 + image.x1) / 2 > axis)
+        if column == line.column and image.y0 - 0.5 <= math_axis <= image.y1 + 0.5:
+            yield image
 
 
 def adjacent_image(line, images, axis, *, before):
     """An inline formula can complete a row even when PDF text extraction omits it."""
-    size = line.size
-    math_axis = line.baseline - 0.23 * size
-    for image in images:
-        column = int(axis is not None and (image.x0 + image.x1) / 2 > axis)
-        if column != line.column or not image.y0 - 0.5 <= math_axis <= image.y1 + 0.5:
-            continue
+    for image in line_images(line, images, axis):
         gap = line.bounds.x0 - image.x1 if before else image.x0 - line.bounds.x1
-        if -0.75 <= gap <= size * 1.5:
+        if -0.75 <= gap <= line.size * 1.5:
             return True
     return False
 
 
-def short_ending(line, previous):
-    if not (ENDING.fullmatch(line.text) or CONNECTIVE.match(line.text)) or previous is None:
+def connective_introduces_formula(line, images, axis):
+    """Recognize a formula directly after 고, or its numeric label 숫자."""
+    match = CONNECTIVE_FORMULA.match(line.text)
+    if not match:
+        return False
+    left = line.glyph_spans[match.end(1) - 1][1]
+    right = line.glyph_spans[match.end()][0]
+    return any(left - 0.75 <= image.x0 < image.x1 <= right + 0.75
+               for image in line_images(line, images, axis))
+
+
+def short_ending(line, previous, images, axis):
+    if previous is None:
         return False
     if previous.column != line.column or previous.baseline >= line.baseline:
         return False
     if line.baseline - previous.baseline > 3 * line.size:
         return False
-    return bool(re.search(r"[가-힣]\s*$", previous.text))
+    if not re.search(r"[가-힣]\s*$", previous.text):
+        return False
+    if ENDING.fullmatch(line.text) or QUESTION_ENDING_WITH_CONDITION.fullmatch(line.text):
+        return True
+    if IMPERATIVE_ENDING.fullmatch(line.text):
+        return previous.text.endswith("시")
+    return bool(CONNECTIVE.match(line.text)) and not connective_introduces_formula(line, images, axis)
 
 
 def review_page(page):
@@ -126,7 +152,7 @@ def review_page(page):
             issue = "isolated_score"
         elif CONDITION.search(line.text) and not adjacent_image(line, images, axis, before=False):
             issue = "orphan_condition_opener"
-        elif short_ending(line, prior) and not adjacent_image(line, images, axis, before=True):
+        elif short_ending(line, prior, images, axis) and not adjacent_image(line, images, axis, before=True):
             issue = "short_ending"
         else:
             continue
