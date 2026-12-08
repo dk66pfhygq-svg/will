@@ -338,6 +338,12 @@ def skip_styles(tokens, index):
     return index
 
 
+def skip_log_spacing(tokens, index):
+    while index < len(tokens) and tokens[index].lower() in SPACING | STYLE:
+        index += 1
+    return index
+
+
 def logarithm_edits(script, matches, tokens, ends):
     """Find typography edits at actual logarithm names and their argument boundaries."""
     openings = {close: start for start, close in ends.items() if tokens[start] == '{'}
@@ -351,21 +357,35 @@ def logarithm_edits(script, matches, tokens, ends):
             head_end += 1  # A group containing only the styled name, e.g. {ln}.
 
         tail = head_end
-        mark = tail
+        misplaced = []
+        mark = skip_log_spacing(tokens, tail)
         while mark < len(tokens) and tokens[mark] in {'_', '^'}:
-            modifier = skip_styles(tokens, mark + 1)
+            modifier = skip_log_spacing(tokens, mark + 1)
             if (modifier == len(tokens) or tokens[modifier].lower() in stops
                     or (tokens[modifier] == '{' and modifier not in ends)):
                 break
+            for start, stop in ((tail, mark), (mark + 1, modifier)):
+                if any(t in SPACING for t in tokens[start:stop]):
+                    modes = [t for t in tokens[start:stop] if t.lower() in STYLE]
+                    replacement = ' ' + ' '.join(modes) + ' ' if modes else ' '
+                    misplaced.append((matches[start - 1].end(), matches[stop].start(), replacement))
+            if tokens[modifier] == '{':
+                close = ends[modifier]
+                left = next_nonspace(tokens, modifier + 1)
+                if left < close:
+                    right = close
+                    while right > left and tokens[right - 1] in SPACING:
+                        right -= 1
+                    for start, stop in ((modifier + 1, left), (right, close)):
+                        if start < stop:
+                            misplaced.append((matches[start].start(), matches[stop - 1].end(), ''))
             tail = ends.get(modifier, modifier) + 1
             while (tail < len(tokens) and tokens[tail].isdigit() and tokens[tail - 1].isdigit()
                    and matches[tail - 1].end() == matches[tail].start()):
                 tail += 1
-            mark = skip_styles(tokens, tail)
+            mark = skip_log_spacing(tokens, tail)
 
-        argument = tail
-        while argument < len(tokens) and tokens[argument].lower() in SPACING | STYLE:
-            argument += 1
+        argument = skip_log_spacing(tokens, tail)
         if argument == len(tokens) or tokens[argument].lower() in stops or tokens[argument].startswith('"'):
             continue
         preceding_rm = index > 0 and tokens[index - 1].lower() == 'rm'
@@ -377,6 +397,9 @@ def logarithm_edits(script, matches, tokens, ends):
                 name_with_style += ' '
             yield (matches[index].start(), end, name_with_style,
                    '로그 함수 이름은 rm log it 또는 rm ln it 필요')
+
+        for start, stop, replacement in misplaced:
+            yield start, stop, replacement, '로그의 밑·위첨자 앞이나 묶음 가장자리의 수식 공백 제거 필요'
 
         modes = [token for token in tokens[tail:argument] if token.lower() in STYLE]
         gap = [token for token in tokens[tail:argument] if token in SPACING]

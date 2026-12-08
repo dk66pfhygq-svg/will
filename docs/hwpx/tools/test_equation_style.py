@@ -226,6 +226,25 @@ class EquationStyleTest(unittest.TestCase):
             with self.subTest(unchanged=unchanged):
                 self.assertEqual(unchanged, normalize_logarithms(unchanged))
 
+    def test_legacy_spacing_before_a_log_base_is_removed(self):
+        for before, after in (
+            ('log`_2 ``9', 'rm log it _2 ` 9'),
+            ('log`  _{sqrt {6}} ``2', 'rm log it _{sqrt {6}} ` 2'),
+            ('log` _{2`} p', 'rm log it _{2} ` p'),
+            ('rm log it `_`{3}`9', 'rm log it _ {3}`9'),
+            ('log `_{`{1} over {x ` y}`}`t', 'rm log it _{{1} over {x ` y}}`t'),
+            ('ln ` ^{2}` x', 'rm ln it ^{2}` x'),
+            ('log~_a~^2 y', 'rm log it _a ^2 ` y'),
+        ):
+            with self.subTest(before=before):
+                self.assert_rule(before, '밑·위첨자 앞이나 묶음 가장자리')
+                self.assertEqual(after, normalize_logarithms(before))
+                self.assertEqual(after, normalize_logarithms(after))
+                self.assertEqual([], list(equation_issues(after)))
+        self.assertEqual('"log`_2 ``9"', normalize_logarithms('"log`_2 ``9"'))
+        self.assertEqual('rm log it _{x ` y} ` p',
+                         normalize_logarithms('rm log it _{x ` y} ` p'))
+
     def test_case_rows_split_only_at_their_own_level(self):
         # 2022학년도 사관학교 공통 14번. 한 열 연립식에는 조건 열이 없다.
         three = ('h(x)={cases{eqalign{`` f(x) # } & eqalign{`` (x < -1) # } # '
