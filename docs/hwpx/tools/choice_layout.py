@@ -80,7 +80,7 @@ def audit_choice_layout(document, equations, page_layout):
             continue
         geometry = page_layout[pageno - 1]
         header, divider, footer = (geometry[name] for name in ("header", "divider", "footer"))
-        if not (header and divider and footer):
+        if not (header and divider):
             continue
         page = document[pageno - 1]
         if pageno not in printed_by_page:
@@ -94,10 +94,11 @@ def audit_choice_layout(document, equations, page_layout):
         record = {"page": pageno, "section": section, "question": question}
         ink_end = max(right for _, _, right in chosen.values())
         y_end = max(rect.y1 for _, rect, _ in chosen.values())
-        if ink_end > right_bound + FIT_SLACK_PT or y_end > footer["position"] + FIT_SLACK_PT:
+        footer_y = footer["position"] if footer else None
+        if ink_end > right_bound + FIT_SLACK_PT or (footer_y is not None and y_end > footer_y + FIT_SLACK_PT):
             issues.append(dict(record, issue="choices_outside_column", message="선지 묶음이 단의 가용 지면을 벗어남",
                                ink_right_pt=round(ink_end, 2), column_right_pt=round(right_bound, 2),
-                               bottom_pt=round(y_end, 2), footer_pt=round(footer["position"], 2)))
+                               bottom_pt=round(y_end, 2), footer_pt=round(footer_y, 2) if footer_y is not None else None))
             continue
         points = [(marker, glyph.x0, (glyph.y0 + glyph.y1) / 2) for marker, (glyph, _, _) in chosen.items()]
         rows = marker_rows(points)

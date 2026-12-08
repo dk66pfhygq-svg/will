@@ -6,7 +6,7 @@ from choice_layout import MARKERS, ONE_ROW, THREE_COLUMNS, TWO_COLUMNS, VERTICAL
 
 
 class ChoiceLayoutTest(unittest.TestCase):
-    def audit(self, rows, widths, *, second_x=174, omit=None, clipped=False):
+    def audit(self, rows, widths, *, second_x=174, omit=None, clipped=False, footer=True):
         with fitz.open() as document:
             page = document.new_page(width=595, height=841)
             columns = {
@@ -27,7 +27,7 @@ class ChoiceLayoutTest(unittest.TestCase):
                                             bbox=list(rect), xref=xref))
             return audit_choice_layout(document, entries, [dict(header={"end": 564},
                                                                divider={"position": 297.5},
-                                                               footer={"position": 790})])
+                                                               footer={"position": 790} if footer else None)])
 
     def test_long_vertical_fractions_have_room_for_exact_compact_pattern(self):
         issues, measurements = self.audit(VERTICAL, (64, 64, 64, 64, 79))
@@ -45,6 +45,10 @@ class ChoiceLayoutTest(unittest.TestCase):
                 issues, measurements = self.audit(rows, widths)
                 self.assertEqual(issues, [])
                 self.assertEqual(measurements[0]["rows"], list(rows))
+
+    def test_missing_footer_still_allows_horizontal_fit_measurement(self):
+        issues, _ = self.audit(VERTICAL, (64, 64, 64, 64, 79), footer=False)
+        self.assertEqual([item["fitted_rows"] for item in issues], [list(TWO_COLUMNS)])
 
     def test_a_vertical_layout_that_cannot_fit_in_two_columns_stays_vertical(self):
         issues, measurements = self.audit(VERTICAL, (140, 140, 140, 140, 140))
