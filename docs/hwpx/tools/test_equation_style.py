@@ -8,6 +8,9 @@ from equation_style import equation_issues, require_equation_style
 
 
 class EquationStyleTest(unittest.TestCase):
+    def assert_rule(self, script, rule):
+        self.assertTrue(any(rule in issue for issue in equation_issues(script)), script)
+
     def test_direction_signs_are_inline_and_powers_keep_their_exponents(self):
         old = 'lim _{x -> -1^{-}} f(x)+lim _{x -> 1^{+}} f(x)'
         self.assertEqual(2, len(list(equation_issues(old))))
@@ -32,14 +35,131 @@ class EquationStyleTest(unittest.TestCase):
             with self.subTest(gap=gap):
                 self.assertEqual(1, len(list(equation_issues(prefix + gap + suffix))))
         for valid in (prefix + '``' + suffix, 'triangle ABC SIM triangle DEF', '"~"',
-                      'LEFT {a_{n} RIGHT },` LEFT {b_{n} RIGHT }'):
+                      'LEFT {a_{n} RIGHT },` LEFT {b_{n} RIGHT }',
+                      'X=LEFT {a_{n} RIGHT },``Y=LEFT {b_{n} RIGHT }'):
             with self.subTest(valid=valid):
                 self.assertEqual([], list(equation_issues(valid)))
+        self.assert_rule('X=LEFT {a_{n} RIGHT },`Y=LEFT {b_{n} RIGHT }', '두 집합 정의식')
+
+    def test_event_complement_spacing_and_parenthesis_are_independent(self):
+        # 2020학년도 사관학교 나형 1번, 가형 18번과 2026년 6월 평가원.
+        ground_truth = (
+            'A^{C} cap B^{` C}', 'n LEFT ( A^{C} ` RIGHT )',
+            'rm P it LEFT ( A cap B^{` C} ` RIGHT )={3} over {8}',
+        )
+        for script in ground_truth:
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        self.assert_rule('A^{C} cap B^{C}', '이탤릭 B의 여사건')
+        self.assert_rule('A^{C} cap B^C', '이탤릭 B의 여사건')
+        self.assert_rule('A^{C} cap B^{`` C}', '이탤릭 B의 여사건')
+        self.assert_rule('n(A^{C} ` )', '여사건으로 끝나는 확률·원소 수')
+        self.assert_rule('rm P it LEFT ( A cap B^{` C} RIGHT )', '여사건으로 끝나는 확률·원소 수')
+        self.assert_rule('rm P it (A cap B^{C})', '여사건으로 끝나는 확률·원소 수')
+        for script in ('AB^{C}+y', 'f(B^{C})', 'rm B^{C}', 'rm P it (A^{C} cup B)'):
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+
+    def test_mean_bar_extends_inside_mark_and_needs_scalable_statistical_group(self):
+        # 2021학년도 사관학교 가형 23번, 2026학년도 사관학교 확률과 통계.
+        valid = ('{bar{X``}}', '{bar{x``}}+sigma',
+                 'rm E it LEFT ( {bar{X``}} RIGHT ) + sigma LEFT ( {bar{X``}} RIGHT )',
+                 'sigma LEFT ( 2 {bar{X``}}+1 RIGHT ) LEQ {1} over {3}',
+                 'rm P it LEFT ( 98 LEQ {bar{X``}} LEQ 102 RIGHT )=0.9876',
+                 '{bar{AB}}+{bar{rm XY}}+bar{z}', '{bar{X``}}_{1}', 'f({bar{x``}})')
+        for script in valid:
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        for script in ('{bar{X}}``', '{bar{X` `}}', '{bar{`` X}}', 'overline{x``}', 'bar X'):
+            with self.subTest(script=script):
+                self.assert_rule(script, '표본평균은 bar 안')
+        for script in ('rm E it ({bar{X``}})', 'rm P it (98 LEQ {bar{X``}} LEQ 102)',
+                       'sigma LEFT ( 2 {bar{X``}}+1)'):
+            with self.subTest(script=script):
+                self.assert_rule(script, '표본평균이 들어간')
+
+    def test_three_absolute_bar_rules_exclude_other_mathematical_bars(self):
+        valid = ('rm P it (vert ` Z `` vert LEQ 1.96)=0.95', 'vert ` it Z `` vert',
+                 'vert ` x^{3}-ax+b ` vert', 'LEFT | ` vert ` x ` vert + a ` RIGHT |',
+                 'LEFT | {x_{2}} over {x_{1}} RIGHT | = {1} over {2}',
+                 '{1} over {LEFT | ` f(t) ` RIGHT |}',
+                 'LEFT | vec {rm OA}+vec {rm BC} RIGHT |',
+                 'LEFT | matrix{a & b # c & d} RIGHT |', 'LEFT || v RIGHT ||',
+                 'rm P it LEFT ( B vert A RIGHT )')
+        for script in valid:
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        for script in ('rm P it (vert ` Z ` vert LEQ 1.96)=0.95', 'LEFT | ` Z ``` RIGHT |'):
+            with self.subTest(script=script):
+                self.assert_rule(script, '단독 이탤릭 Z 절댓값')
+        self.assert_rule('vert ` x^{3}-ax+b vert', '일반 스칼라 절댓값')
+        self.assert_rule('LEFT | ` {x_{2}} over {x_{1}} RIGHT |', '세로 분수를 감싸는 절댓값')
+        self.assert_rule('vert {x_{2}} over {x_{1}} vert', '세로 분수를 감싸는 절댓값')
+        self.assert_rule('LEFT | ` vert x vert + a ` RIGHT |', '일반 스칼라 절댓값')
+
+    def test_fraction_group_and_parenthesis_scope(self):
+        for script in ('{Q(1)} over {R(3)}', 'LEFT ( x + {1} over {2} RIGHT ) (x^{2}+1)',
+                       'LEFT ( f(x)+{1} over {2} RIGHT )', '(x)+{1} over {2}'):
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        for script in ('x over {2}', '{x} over 2', '{} over {2}', '{1} over {`}'):
+            with self.subTest(script=script):
+                self.assert_rule(script, '분자와 분모는 각각 비어 있지 않은')
+        self.assert_rule('LEFT ( f(x+{1} over {2}) RIGHT )', '세로 분수의 범위를 감싸는 소괄호')
+        self.assert_rule('( x+{1} over {2} )', '세로 분수의 범위를 감싸는 소괄호')
+
+    def test_coordinates_lists_and_set_builders_use_distinct_spacing(self):
+        valid = ('(x,` y)`` (x>0)', 'rm A,`B,`C', '(x,` y)(x+y)',
+                 'LEFT ( {1} over {2},` 2 RIGHT )', 'LEFT { x` | ` x>0 RIGHT }',
+                 'A=LEFT { x` vert ` (f circ g)(x)=f(x),``x"는 실수" RIGHT }',
+                 'LEFT {1,`2,`3 RIGHT },``X=LEFT {a_{n} RIGHT }', 'p(x>0, y>0)')
+        for script in valid:
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        self.assert_rule('(x ,` y)', '단순 나열의 쉼표')
+        self.assert_rule('LEFT ( {1} over {2}, 2 RIGHT )', '단순 나열의 쉼표')
+        self.assert_rule('rm A,B,C', '단순 나열의 쉼표')
+        self.assert_rule('LEFT {1, `2,3 RIGHT }', '단순 나열의 쉼표')
+        self.assert_rule('(x,` y)` (x>0)', '이어지는 괄호 조건')
+        self.assert_rule('(x,` y)``(x>0)', '이어지는 괄호 조건')
+        self.assert_rule('LEFT { x ` vert x>0 RIGHT }', '조건 구분 막대')
+        self.assert_rule('LEFT { x ` vert ` x>0,` x"는 실수" RIGHT }', '한글 조건을 잇는 쉼표')
+
+    def test_function_spacing_keeps_upright_point_labels_and_full_log_bases(self):
+        valid = ('F ` (x)', 'F ` LEFT ( {1} over {3} RIGHT )', 'rm F(1,` 2)',
+                 'log _{{1} over {2}} ` x', 'log _{2} ` LEFT ( {x} over {3} RIGHT )',
+                 'log _{3} ` {ab}', 'ln ` t', '"log x"')
+        for script in valid:
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        self.assert_rule('F(x)=x^{3}-x^{2}+x', '이탤릭 대문자 함수 F')
+        self.assert_rule('F`` LEFT ( {1} over {3} RIGHT )', '이탤릭 대문자 함수 F')
+        for script in ('log _{3} (x-3)', 'ln`` x', 'log _{{1} over {2} `} x'):
+            with self.subTest(script=script):
+                self.assert_rule(script, '진수 앞에 백틱 한 개')
+
+    def test_case_rows_split_only_at_their_own_level(self):
+        # 2022학년도 사관학교 공통 14번. 한 열 연립식에는 조건 열이 없다.
+        three = ('h(x)={cases{eqalign{`` f(x) # } & eqalign{`` (x < -1) # } # '
+                 'eqalign{`` g(x) # } & eqalign{`` (-1 LEQ x LEQ a) # } # '
+                 '`` f(x-m)+n & `` (x>a)}}')
+        one_column = '{cases{eqalign{x+y=1 # }&#x-y=2&}}'
+        multiline_condition = ('{cases{eqalign{`` x # } & eqalign{`` (x<1) # } # '
+                               '`` y & `` LEFT ( eqalign{x=1 # x>2} RIGHT )}}')
+        for script in (three, one_column, multiline_condition):
+            with self.subTest(script=script):
+                self.assertEqual([], list(equation_issues(script)))
+        self.assert_rule(three.replace('`` (-1', '` (-1'), '값과 조건 앞에 백틱 두 개씩')
+        self.assert_rule(three.replace('eqalign{`` g(x) # }', '`` g(x)'), '값·조건 양쪽에 eqalign')
+        self.assert_rule(three.replace('`` (x>a)', 'eqalign{`` (x>a) # }'), '마지막 행에 eqalign')
+        self.assert_rule(one_column.replace('eqalign{x+y=1 # }', 'x+y=1'), '한 열 연립식')
+        self.assert_rule(one_column.replace('x-y=2', 'eqalign{x-y=2 # }'), '한 열 연립식')
 
     def test_saved_hwpx_applies_prior_and_new_rules(self):
         with tempfile.TemporaryDirectory() as directory:
             dest = Path(directory) / 'problem.hwpx'
-            for script, errors in (('S prime,~~rm E it (X)', 3), ('S`` prime,``rm E it (X ` )', 0)):
+            for script, errors in (('S prime,~~rm E it (X)', 3), ('S`` prime,``rm E it (X ` )', 0),
+                                   ('rm P it (A cap B^{C})', 2), ('rm P it LEFT ( A cap B^{` C} ` RIGHT )', 0)):
                 paragraph = Element('p')
                 equation = SubElement(paragraph, '{urn:paragraph}equation', id='400001')
                 SubElement(equation, '{urn:paragraph}script').text = script

@@ -1,0 +1,171 @@
+import base64
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+from audit_release import check_hwpx
+from package_structure import validate_package
+
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCA"
+    "O+jMioAAAAASUVORK5CYII="
+)
+CONTAINER = """
+<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/>
+  </rootfiles>
+</container>
+"""
+MANIFEST = """
+<package xmlns="http://www.idpf.org/2007/opf/">
+  <manifest>
+    <item id="header" href="Contents/header.xml" media-type="application/xml"/>
+    <item id="section0" href="section0.xml" media-type="application/xml"/>
+    <item id="photo" href="BinData/example.png" media-type="image/png" isEmbeded="1"/>
+  </manifest>
+  <spine><itemref idref="header"/><itemref idref="section0"/></spine>
+</package>
+"""
+HEADER = """
+<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"
+         xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" secCnt="1">
+  <hh:refList>
+    <hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0"/></hh:fontface></hh:fontfaces>
+    <hh:charProperties>
+      <hh:charPr id="0" height="1100"><hh:fontRef hangul="0"/></hh:charPr>
+      <hh:charPr id="1" height="1300"><hh:bold/></hh:charPr>
+      <hh:charPr id="2" height="100"/>
+    </hh:charProperties>
+    <hh:paraProperties>
+      <hh:paraPr id="0">
+        <hp:switch>
+          <hp:case><hh:lineSpacing type="PERCENT" value="180"/></hp:case>
+          <hp:default><hh:lineSpacing type="PERCENT" value="180"/></hp:default>
+        </hp:switch>
+      </hh:paraPr>
+      <hh:paraPr id="1"><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr>
+    </hh:paraProperties>
+    <hh:styles><hh:style id="0" paraPrIDRef="0" charPrIDRef="0"/></hh:styles>
+    <hh:numberings><hh:numbering id="1"><hh:paraHead charPrIDRef="4294967295"/></hh:numbering></hh:numberings>
+  </hh:refList>
+</hh:head>
+"""
+SECTION = """
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"
+        xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"
+        xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">
+  <hp:p id="1" paraPrIDRef="0" styleIDRef="0">
+    <hp:run charPrIDRef="0"><hp:ctrl><hp:pageNum pos="OUTSIDE_BOTTOM" formatType="DIGIT"/></hp:ctrl></hp:run>
+    <hp:run charPrIDRef="1"><hp:t>01.</hp:t></hp:run>
+    <hp:run charPrIDRef="0"><hp:t> 물음에 답하시오.</hp:t><hp:equation id="6" font="HancomEQN" baseUnit="1100">
+      <hp:script>f(x)</hp:script>
+    </hp:equation></hp:run>
+    <hp:run charPrIDRef="0"><hp:pic id="8"><hc:img binaryItemIDRef="photo"/></hp:pic></hp:run>
+  </hp:p>
+  <hp:p id="2" paraPrIDRef="1" styleIDRef="0">
+    <hp:run charPrIDRef="0"><hp:tbl id="9" borderFillIDRef="0"><hp:tr><hp:tc><hp:subList>
+      <hp:p id="3" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>보기</hp:t></hp:run></hp:p>
+    </hp:subList></hp:tc></hp:tr></hp:tbl></hp:run>
+  </hp:p>
+</hs:sec>
+"""
+
+
+class PackageStructureTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "test.hwpx"
+
+    def write_package(self, *, header=HEADER, section=SECTION, manifest=MANIFEST, image=PNG,
+                      section_name="section0.xml"):
+        with ZipFile(self.path, "w") as archive:
+            archive.writestr("mimetype", "application/hwp+zip")
+            archive.writestr("META-INF/container.xml", CONTAINER)
+            archive.writestr("Contents/content.hpf", manifest)
+            archive.writestr("Contents/header.xml", header)
+            archive.writestr("Contents/" + section_name, section)
+            if image is not None:
+                archive.writestr("BinData/example.png", image)
+
+    def issues(self, **kwargs):
+        return {issue.code for issue in validate_package(self.path, **kwargs)}
+
+    def test_checks_used_styles_and_ignores_unused_templates_and_empty_anchors(self):
+        self.write_package()
+        self.assertEqual(validate_package(self.path), [])
+
+    def test_equation_typography_follows_the_spine_section(self):
+        self.write_package(section_name="exam.xml", manifest=MANIFEST.replace("section0.xml", "exam.xml"),
+                           section=SECTION.replace("f(x)", "a~ b"))
+        report = check_hwpx(self.path)
+        self.assertEqual(report["package"]["status"], "pass")
+        self.assertEqual(report["equations"]["status"], "fail")
+        self.assertEqual(report["equations"]["issues"][0]["location"], "Contents/exam.xml #6")
+
+    def test_archive_xml_and_missing_member(self):
+        self.path.write_bytes(b"not a zip")
+        self.assertEqual(self.issues(), {"archive"})
+        self.write_package()
+        data = self.path.read_bytes().replace(b"f(x)", b"g(x)")
+        self.path.write_bytes(data)
+        self.assertEqual(self.issues(), {"zip-crc"})
+        self.write_package(section="<bad", image=None)
+        self.assertEqual(self.issues(), {"xml", "manifest-target", "document-parts"})
+
+    def test_dangling_references_and_noncontiguous_character_shapes(self):
+        header = HEADER.replace('id="2" height="100"', 'id="3" height="100"').replace('hangul="0"', 'hangul="7"')
+        section = SECTION.replace('binaryItemIDRef="photo"', 'binaryItemIDRef="missing"').replace(
+            'borderFillIDRef="0"', 'borderFillIDRef="19"',
+        )
+        self.write_package(header=header, section=section)
+        self.assertEqual(self.issues(), {"character-style-order", "font-reference", "binary-reference", "resource-reference"})
+
+    def test_image_embedding_signature_and_dimensions(self):
+        self.write_package(manifest=MANIFEST.replace('isEmbeded="1"', 'isEmbeded="0"'), image=b"not a PNG")
+        self.assertEqual(self.issues(), {"image-embedding", "image-signature"})
+        self.write_package(image=PNG[:16] + b"\0" * 8 + PNG[24:])
+        self.assertEqual(self.issues(), {"image-dimensions"})
+
+    def test_equation_page_number_and_tiny_anchor(self):
+        section = SECTION.replace('baseUnit="1100"', 'baseUnit="1050"').replace(
+            "<hp:script>f(x)</hp:script>", "<hp:script/>",
+        ).replace('pos="OUTSIDE_BOTTOM"', 'pos="TOP_LEFT"').replace(
+            '<hp:run charPrIDRef="0"><hp:tbl', '<hp:run charPrIDRef="2"><hp:tbl',
+        )
+        self.write_package(section=section)
+        self.assertEqual(self.issues(), {"equation-font-size", "equation-script", "page-number-style", "one-point-space"})
+
+    def test_paragraph_spacing_nested_used_fallback_and_alternative(self):
+        header = HEADER.replace('<hp:default><hh:lineSpacing type="PERCENT" value="180"/>',
+                                '<hp:default><hh:lineSpacing type="AT_LEAST" value="1700"/>')
+        section = SECTION.replace('id="3" paraPrIDRef="0"', 'id="3"')
+        self.write_package(header=header, section=section)
+        issues = validate_package(self.path)
+        self.assertEqual([issue.code for issue in issues], ["paragraph-spacing", "paragraph-spacing"])
+        self.assertIn("ID=3", issues[1].location)
+
+    def test_question_number_and_space_and_solution_scope(self):
+        header = HEADER.replace('height="1300"><hh:bold/>', 'height="1200"><hh:bold/>')
+        self.write_package(header=header, section=SECTION.replace(">01.</hp:t>", ">01. </hp:t>"))
+        self.assertEqual(self.issues(), {"question-number-size", "question-text-size"})
+        self.assertEqual(self.issues(kind="solution"), set())
+
+    def test_plain_numbered_steps_and_explicit_footer_are_accepted(self):
+        section = SECTION.replace(
+            '<hp:pageNum pos="OUTSIDE_BOTTOM" formatType="DIGIT"/>',
+            '<hp:footer><hp:subList><hp:p id="4" paraPrIDRef="1"><hp:run charPrIDRef="0"><hp:t>쪽</hp:t>'
+            '<hp:ctrl><hp:autoNum numType="PAGE"/></hp:ctrl></hp:run></hp:p></hp:subList></hp:footer>',
+        ).replace(
+            '<hp:run charPrIDRef="1"><hp:t>01.</hp:t></hp:run>',
+            '<hp:run charPrIDRef="0"><hp:t>1. 풀이</hp:t></hp:run>',
+        )
+        self.write_package(section=section)
+        self.assertEqual(self.issues(), set())
+
+
+if __name__ == "__main__":
+    unittest.main()

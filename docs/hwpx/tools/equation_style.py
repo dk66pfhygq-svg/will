@@ -10,23 +10,350 @@ from statistics_spacing import TOKEN, hwpx_equations, terminal_x_spacings
 
 
 TILDE_OR_QUOTE = re.compile(r'"(?:\\.|[^"\\])*"|~+', re.DOTALL)
-QUOTED = re.compile(r'"(?:\\.|[^"\\])*"', re.DOTALL)
 ARROW = re.compile(r'->|→|\brarrow\b')
 RAISED_SIGN = re.compile(r'(?:\^\s*(?:\{\s*[+\-−]\s*\}|[+\-−])|[⁺⁻])\s*$')
-SET_DEFINITIONS = re.compile(
-    r'\b[A-Za-z]\s*=\s*LEFT\s*\{[^{}]*?RIGHT\s*\}\s*,([\s`~]*)(?=[A-Za-z]\s*=\s*LEFT\s*\{)'
-)
+SPACING = {'`', '~'}
+STYLE = {'rm', 'it'}
+OPENERS = {')': '(', '}': '{', ']': '[', '|': '|'}
+SET_OPERATORS = {'cap', 'cup', '∩', '∪', 'subset', 'supset', 'in', 'notin', '∈', '∉', '∅'}
+NONSCALAR = {'vec', 'matrix', 'pmatrix', 'dmatrix', 'bmatrix', 'vmatrix'}
+RELATION = {'=', '<', '>', '≤', '≥', '≠', 'leq', 'geq', 'neq', 'in', 'notin', '∈', '∉'}
+HANGUL = re.compile('[가-힣]')
+SIMPLE_ITEM = re.compile(r'[A-Za-z]|[-+]?\d+(?:\.\d+)?')
 
 
-def brace_closings(tokens):
+def group_closings(tokens):
+    """Match script groups and displayed delimiters without treating a lone bar as a pair."""
     stack = []
     ends = {}
     for index, token in enumerate(tokens):
-        if token == '{':
+        previous = tokens[index - 1].lower() if index else ''
+        if token in {'(', '{', '['} or (token == '|' and previous == 'left'):
             stack.append(index)
-        elif token == '}' and stack:
+        elif (token in OPENERS and stack and tokens[stack[-1]] == OPENERS[token]
+              and (token != '|' or previous == 'right')):
             ends[stack.pop()] = index
     return ends
+
+
+def top_level(ends, start, stop):
+    """Yield indexes at one level, representing a nested group by its opening."""
+    while start < stop:
+        yield start
+        start = ends.get(start, start) + 1
+
+
+def italic_tokens(tokens):
+    styles = [True]
+    for raw in tokens:
+        token = raw.lower()
+        if token == '{':
+            styles.append(styles[-1])
+        elif token == '}' and len(styles) > 1:
+            styles.pop()
+        elif token in STYLE:
+            styles[-1] = token == 'it'
+        yield styles[-1]
+
+
+def next_nonspace(tokens, start):
+    while start < len(tokens) and tokens[start] in SPACING:
+        start += 1
+    return start
+
+
+def gap_is(script, matches, start, stop, expected):
+    """Check consecutive spacing commands, ignoring syntax blanks around the run."""
+    if start == stop:
+        return not expected
+    return script[matches[start].start():matches[stop - 1].end()] == expected
+
+
+def mean_and_complement_issues(script, matches, tokens, ends, italic):
+    means = set()
+    complements = {}
+    for index, token in enumerate(tokens):
+        lower = token.lower()
+        if lower in {'bar', 'overline'} and index + 1 < len(tokens):
+            argument = index + 1
+            grouped = tokens[argument] == '{'
+            closing = ends.get(argument, argument + 1)
+            start = argument + grouped
+            letter = next_nonspace(tokens, start)
+            if letter < closing and tokens[letter] in {'X', 'x'} and italic[letter]:
+                if not grouped or next_nonspace(tokens, letter + 1) == closing:
+                    means.add(index)
+                    if (lower != 'bar' or start != letter or not grouped
+                            or not gap_is(script, matches, letter + 1, closing, '``')):
+                        yield '표본평균은 bar 안의 X 또는 x 뒤에 백틱 두 개 필요'
+        if token != '^' or not index or not italic[index - 1]:
+            continue
+        base = tokens[index - 1]
+        if not re.fullmatch('[A-Z]', base) or index + 1 == len(tokens):
+            continue
+        argument = index + 1
+        grouped = tokens[argument] == '{'
+        closing = ends.get(argument, argument + 1)
+        start = argument + grouped
+        superscript = next_nonspace(tokens, start)
+        if superscript == closing - 1 and tokens[superscript] == 'C':
+            complements[closing + grouped - 1] = (index - 1, gap_is(script, matches, start, superscript, '`'))
+
+    event_complements = set()
+    for opening, closing in ends.items():
+        if tokens[opening] != '(' or not opening:
+            continue
+        scalable_start = tokens[opening - 1].lower() == 'left'
+        operator = opening - 1 - scalable_start
+        while operator >= 0 and tokens[operator].lower() in SPACING | STYLE:
+            operator -= 1
+        if operator < 0:
+            continue
+        name = tokens[operator]
+        has_scalable_end = tokens[closing - 1].lower() == 'right'
+        content_end = closing - has_scalable_end
+        is_probability = name == 'P' and not italic[operator]
+        is_mean_operator = (name == 'E' and not italic[operator]) or name.lower() in {'sigma', 'σ'}
+        if (is_probability or is_mean_operator) and any(opening < mean < content_end for mean in means):
+            if not scalable_start or not has_scalable_end:
+                yield '표본평균이 들어간 기댓값·표준편차·확률 괄호는 LEFT (와 RIGHT ) 필요'
+        if not is_probability and name != 'n':
+            continue
+        event_complements.update(end for end in complements if opening < end < content_end)
+        ending = content_end - 1
+        while ending > opening and tokens[ending] in SPACING:
+            ending -= 1
+        if ending in complements and (not scalable_start or not has_scalable_end
+                                      or not gap_is(script, matches, ending + 1, content_end, '`')):
+            yield '여사건으로 끝나는 확률·원소 수는 LEFT (와 RIGHT ) 및 닫기 전 백틱 한 개 필요'
+
+    set_expression = any(token.lower() in SET_OPERATORS for token in tokens)
+    for end, (base, spaced) in complements.items():
+        if tokens[base] == 'B' and not spaced and (set_expression or end in event_complements):
+            yield '이탤릭 B의 여사건·여집합은 위첨자 C 앞에 백틱 한 개 필요'
+
+
+def absolute_issues(script, matches, tokens, italic, opening, closing, scaled):
+    end = closing - scaled
+    start = opening + 1
+    if (scaled and tokens[start] == '|' and tokens[closing + 1:closing + 2] == ['|']
+            and matches[opening].end() == matches[start].start()
+            and matches[closing].end() == matches[closing + 1].start()):
+        return  # A double bar is a norm.
+    content = {token.lower() for token in tokens[start:end]}
+    if not content or content & NONSCALAR or content <= SPACING | {'vert', '|'}:
+        return
+    first = next_nonspace(tokens, start)
+    last = end
+    while last > first and tokens[last - 1] in SPACING:
+        last -= 1
+    letters = [index for index in range(first, last) if tokens[index].lower() not in STYLE]
+    is_italic_z = len(letters) == 1 and tokens[letters[0]] == 'Z' and italic[letters[0]]
+    if 'over' in content:
+        if (not scaled or not gap_is(script, matches, start, first, '')
+                or not gap_is(script, matches, last, end, '')):
+            yield '세로 분수를 감싸는 절댓값은 LEFT |와 RIGHT |를 쓰고 양끝의 추가 공백 생략'
+    elif is_italic_z:
+        if (not gap_is(script, matches, start, first, '`')
+                or not gap_is(script, matches, last, end, '``')):
+            yield '단독 이탤릭 Z 절댓값은 여는 막대 뒤 백틱 한 개, 닫는 막대 앞 두 개 필요'
+    elif (not gap_is(script, matches, start, first, '`')
+          or not gap_is(script, matches, last, end, '`')):
+        yield '일반 스칼라 절댓값의 두 막대 안쪽에 백틱 한 개씩 필요'
+
+
+def simple_items(script, matches, tokens, commas, start, stop):
+    firsts = [start, *(next_nonspace(tokens, comma + 1) for comma in commas)]
+    values = []
+    for first, end in zip(firsts, [*commas, stop]):
+        if first < end and tokens[first].lower() in STYLE:
+            first += 1
+        if first >= end:
+            return []
+        value = script[matches[first].start():matches[end - 1].end()]
+        if not SIMPLE_ITEM.fullmatch(value):
+            return []
+        values.append(value)
+    return values
+
+
+def coordinate_condition_issues(script, matches, tokens, ends, closing, items):
+    after = next_nonspace(tokens, closing + 1)
+    scalable = after < len(tokens) and tokens[after].lower() == 'left'
+    opening = after + scalable
+    if opening not in ends or tokens[opening] != '(':
+        return
+    condition = {tokens[index].lower() for index in top_level(ends, opening + 1, ends[opening])}
+    if condition.intersection(item.lower() for item in items) and condition & RELATION:
+        if (not gap_is(script, matches, closing + 1, after, '``')
+                or matches[after - 1].end() == matches[after].start()):
+            yield '좌표·순서쌍과 이어지는 괄호 조건 사이에 백틱 두 개와 구분 공백 필요'
+
+
+def fraction_issues(tokens, ends):
+    openings = {end: start for start, end in ends.items()}
+    for operator, token in enumerate(tokens):
+        if token.lower() != 'over':
+            continue
+        left = openings.get(operator - 1, operator - 1)
+        right = ends.get(operator + 1, operator + 1)
+        if (not 0 <= left < operator - 1 or tokens[left] != '{'
+                or next_nonspace(tokens, left + 1) >= operator - 1
+                or right <= operator + 1 or tokens[operator + 1] != '{'
+                or next_nonspace(tokens, operator + 2) >= right):
+            yield '세로 분수의 분자와 분모는 각각 비어 있지 않은 중괄호 묶음 필요'
+
+
+def is_set_definition(tokens, ends, opening):
+    closing = ends.get(opening)
+    return (opening >= 3 and closing is not None and tokens[opening] == '{'
+            and tokens[opening - 1].lower() == 'left' and tokens[closing - 1].lower() == 'right'
+            and tokens[opening - 2] == '=' and re.fullmatch('[A-Za-z]', tokens[opening - 3]))
+
+
+def set_definition_issues(script, matches, tokens, ends, opening, closing):
+    if tokens[closing + 1:closing + 2] != [','] or not is_set_definition(tokens, ends, opening):
+        return
+    gap_start = closing + 2
+    next_definition = next_nonspace(tokens, gap_start)
+    if (is_set_definition(tokens, ends, next_definition + 3) and '~' not in tokens[gap_start:next_definition]
+            and not gap_is(script, matches, gap_start, next_definition, '``')):
+        yield '두 집합 정의식을 가르는 쉼표 뒤에 백틱 두 개 필요'
+
+
+def delimiter_issues(script, matches, tokens, ends, italic):
+    regions = [(None, len(tokens)), *ends.items()]
+    for opening, closing in regions:
+        if opening is not None and tokens[opening] == '|':
+            yield from absolute_issues(script, matches, tokens, italic, opening, closing, True)
+
+        start = 0 if opening is None else opening + 1
+        scalable = opening is not None and opening > 0 and tokens[opening - 1].lower() == 'left'
+        has_scalable_end = closing > start and tokens[closing - 1].lower() == 'right'
+        stop = closing - has_scalable_end
+        direct = list(top_level(ends, start, stop))
+        bars = [index for index in direct if tokens[index].lower() in {'vert', '|'} and index not in ends]
+        commas = [index for index in direct if tokens[index] == ',']
+
+        if scalable and tokens[opening] == '{':
+            yield from set_definition_issues(script, matches, tokens, ends, opening, closing)
+        if opening is not None and tokens[opening] == '(' and 'over' in tokens[start:stop]:
+            if not scalable or not has_scalable_end:
+                yield '세로 분수의 범위를 감싸는 소괄호는 LEFT (와 RIGHT ) 필요'
+
+        if scalable and tokens[opening] == '{' and len(bars) == 1:
+            separator = bars[0]
+            before_mark = separator
+            while before_mark > start and tokens[before_mark - 1] in SPACING:
+                before_mark -= 1
+            if (not gap_is(script, matches, before_mark, separator, '`')
+                    or not gap_is(script, matches, separator + 1, next_nonspace(tokens, separator + 1), '`')):
+                yield '조건제시법의 조건 구분 막대 양쪽에 백틱 한 개씩 필요'
+            separators = [comma for comma in commas if separator < comma]
+            for comma, end in zip(separators, [*separators[1:], stop]):
+                if any(token.startswith('"') and HANGUL.search(token) for token in tokens[comma + 1:end]):
+                    if (matches[comma].start() != matches[comma - 1].end() or not gap_is(
+                            script, matches, comma + 1, next_nonspace(tokens, comma + 1), '``')):
+                        yield '조건제시법에서 한글 조건을 잇는 쉼표는 앞에 붙이고 뒤에 백틱 두 개 필요'
+        elif bars and len(bars) % 2 == 0:
+            # Only at the same delimiter depth. An unpaired bar is a relation/condition.
+            if not any(right == next_nonspace(tokens, left + 1) for left, right in zip(bars, bars[1:])):
+                for left, right in zip(bars[::2], bars[1::2]):
+                    yield from absolute_issues(script, matches, tokens, italic, left, right, False)
+
+        is_list_region = opening is None or tokens[opening] in {'(', '['} or (scalable and tokens[opening] == '{')
+        if not commas or not is_list_region or bars:
+            continue
+        parenthesized = opening is not None and tokens[opening] in {'(', '['}
+        items = simple_items(script, matches, tokens, commas, start, stop)
+        # A parenthesized list can contain grouped forms like a vertical fraction.
+        # Relations at the separator's depth indicate conditions or distinct statements.
+        has_relations = any(tokens[index].lower() in RELATION or tokens[index].startswith('"') for index in direct)
+        if not items and (not parenthesized or has_relations):
+            continue
+        for comma in commas:
+            after = next_nonspace(tokens, comma + 1)
+            if comma == start or after == stop:
+                continue
+            if (matches[comma].start() != matches[comma - 1].end()
+                    or not gap_is(script, matches, comma + 1, after, '`')):
+                yield '좌표·순서쌍·단순 나열의 쉼표는 앞에 붙이고 뒤에 백틱 한 개 필요'
+        if opening is not None and tokens[opening] == '(':
+            yield from coordinate_condition_issues(script, matches, tokens, ends, closing, items)
+
+
+def function_issues(script, matches, tokens, ends, italic):
+    for index, token in enumerate(tokens):
+        argument = index + 1
+        if token.lower() in {'log', 'ln'}:
+            if tokens[argument:argument + 1] == ['_'] and argument + 1 < len(tokens):
+                base = argument + 1
+                if tokens[base] == '{' and base not in ends:
+                    continue
+                argument = ends.get(base, base) + 1
+                while argument < len(tokens) and tokens[argument].isdigit() and tokens[argument - 1].isdigit():
+                    if matches[argument - 1].end() != matches[argument].start():
+                        break
+                    argument += 1
+            after = next_nonspace(tokens, argument)
+            if (after < len(tokens) and tokens[after].lower() not in {'}', ')', ']', '#', '&', ',', '=', 'right', '^'}
+                    and not gap_is(script, matches, argument, after, '`')):
+                yield '로그의 밑 전체 또는 이름 뒤와 진수 앞에 백틱 한 개 필요'
+        if token == 'F' and italic[index]:
+            after = next_nonspace(tokens, argument)
+            opening = after + (after < len(tokens) and tokens[after].lower() == 'left')
+            if opening in ends and tokens[opening] == '(':
+                body = list(top_level(ends, opening + 1, ends[opening]))
+                if not any(tokens[position] == ',' for position in body):
+                    if not gap_is(script, matches, argument, after, '`'):
+                        yield '이탤릭 대문자 함수 F와 인수 괄호 사이에 백틱 한 개 필요'
+
+
+def case_cell(tokens, ends, start, stop):
+    """Return a cell's displayed start and count trailing blank eqalign rows."""
+    if (tokens[start].lower() != 'eqalign' or tokens[start + 1] != '{'
+            or ends.get(start + 1) != stop - 1):
+        return start, 0
+    direct = list(top_level(ends, start + 2, stop - 1))
+    blank_rows = 0
+    for index in reversed(direct):
+        if tokens[index] != '#':
+            break
+        blank_rows += 1
+    return start + 2, blank_rows
+
+
+def cases_issues(script, matches, tokens, ends):
+    for opening, closing in ends.items():
+        if not opening or tokens[opening] != '{' or tokens[opening - 1].lower() != 'cases':
+            continue
+        direct = list(top_level(ends, opening + 1, closing))
+        separators = [index for index in direct if tokens[index] == '#']
+        columns = [index for index in direct if tokens[index] == '&']
+        rows = list(zip([opening + 1, *(end + 1 for end in separators)], columns, [*separators, closing]))
+        if len(rows) != len(separators) + 1 or len(columns) != len(rows):
+            continue
+        if not all(start < column < stop for start, column, stop in rows):
+            continue
+        single_column = all(column + 1 == stop for _, column, stop in rows)
+        if not single_column and any(column + 1 == stop for _, column, stop in rows):
+            continue
+        for ordinal, (start, column, stop) in enumerate(rows):
+            final = ordinal == len(rows) - 1
+            value, value_padding = case_cell(tokens, ends, start, column)
+            if single_column:
+                if value_padding != (0 if final else 1):
+                    yield '한 열 연립식은 이웃한 식 사이에만 eqalign 빈 보조 행 한 개 필요'
+                continue
+            condition, condition_padding = case_cell(tokens, ends, column + 1, stop)
+            for cell in (value, condition):
+                if not gap_is(script, matches, cell, next_nonspace(tokens, cell), '``'):
+                    yield '경우식의 각 행에서 값과 조건 앞에 백틱 두 개씩 필요'
+            if final and (value_padding or condition_padding):
+                yield '경우식의 마지막 행에 eqalign 빈 보조 행 생략'
+            elif not final and (value_padding != condition_padding or value_padding > 1
+                                or (len(rows) >= 3 and value_padding != 1)):
+                yield '경우식의 마지막 전 행은 값·조건 양쪽에 eqalign 빈 보조 행을 맞추어 배치'
 
 
 def equation_issues(script):
@@ -37,14 +364,16 @@ def equation_issues(script):
     for match in TILDE_OR_QUOTE.finditer(script):
         if match[0].startswith('~'):
             yield '수식 공백에는 물결표 대신 백틱 사용'
-    for match in SET_DEFINITIONS.finditer(QUOTED.sub('""', script)):
-        gap = match[1]
-        if '~' not in gap and gap.strip() != '``':
-            yield '두 집합 정의식을 가르는 쉼표 뒤에 백틱 두 개 필요'
 
     matches = list(TOKEN.finditer(script))
     tokens = [match[0] for match in matches]
-    ends = brace_closings(tokens)
+    ends = group_closings(tokens)
+    italic = list(italic_tokens(tokens))
+    yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
+    yield from fraction_issues(tokens, ends)
+    yield from delimiter_issues(script, matches, tokens, ends, italic)
+    yield from function_issues(script, matches, tokens, ends, italic)
+    yield from cases_issues(script, matches, tokens, ends)
     roman = False
     for index, token in enumerate(tokens):
         if token.lower() in {'rm', 'it'}:
