@@ -18,8 +18,8 @@ def paragraph(identifier, content):
     return f'<hp:p id="{identifier}"><hp:run>{content}</hp:run></hp:p>'
 
 
-def equation(script, identifier="25"):
-    return f'<hp:equation id="{identifier}"><hp:script>{escape(script)}</hp:script></hp:equation>'
+def equation(script, identifier="25", version="Equation Version 60"):
+    return f'<hp:equation id="{identifier}" version="{version}"><hp:script>{escape(script)}</hp:script></hp:equation>'
 
 
 def rectangle(identifier, label, inline="1"):
@@ -70,6 +70,13 @@ class InlineProofBlankTest(unittest.TestCase):
             with self.subTest(script=script):
                 issues = findings(paragraph("10", equation(script)))
                 self.assertEqual([item["code"] for item in issues], ["proof-blank-box-delimiters"])
+
+    def test_legacy_equation_without_native_version_can_print_BOX_as_text(self):
+        box = equation('a=BOX{"(가)"}', version='')
+        native_proofs = {}
+        body = paragraph('start', '<hp:t>20. 지문</hp:t>') + paragraph('frame', table(paragraph('box', box)))
+        self.assertEqual([item['code'] for item in findings(body,native_proofs=native_proofs)], ['proof-blank-box-version'])
+        self.assertEqual(native_proofs, {})
 
     def test_rejects_malformed_native_label_only_in_clear_box_context(self):
         for script in ('a=BOX "(가)"', 'a=BOX{"(가)"', 'a=BOX{"(가)"x}', 'a=BOX{"(가"}'):

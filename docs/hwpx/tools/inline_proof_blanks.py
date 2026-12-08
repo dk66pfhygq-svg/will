@@ -11,6 +11,7 @@ PAR = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 LABEL = re.compile(r'\([가나다라마바사아자차카타파하]\)|[A-Z]')
 QUESTION = re.compile(r"^\s*(\d+)\.(?:\s|$)")
 SPACING = {'`', '~', 'rm', 'it'}
+NATIVE_BOX_VERSION = 'Equation Version 60'
 TRAILING_OPERATOR = {'=', '<', '>', '≤', '≥', '≠', 'leq', 'geq', 'neq',
                      '+', '-', '*', '/', 'times', 'divide', 'bullet', 'over', '±', '×', '÷'}
 LEADING_OPERATOR = {'=', 'times', 'divide', 'bullet', 'over', '×', '÷', '^', '_'}
@@ -252,9 +253,12 @@ def audit_inline_proof_blanks(sections, *, native_proofs=None):
                     labels, standalone, errors = check_equation(script)
                     for code, label, message in errors:
                         issues.append(finding(code, name, paragraph, node, label, message))
+                    if labels and node.get('version') != NATIVE_BOX_VERSION:
+                        issues.append(finding('proof-blank-box-version', name, paragraph, node,
+                                              sorted(labels)[0], f'BOX가 한컴에서 테두리로 표시되도록 수식 버전을 {NATIVE_BOX_VERSION}으로 지정하세요.'))
                     if labels and frame is not None:
                         recognized_proof_frames.add(frame)
-                        if native_proofs is not None and question is not None:
+                        if native_proofs is not None and question is not None and node.get('version') == NATIVE_BOX_VERSION:
                             native_proofs.setdefault(question, set()).update(
                                 label[1:-1] for label in labels if label.startswith('('))
                     if labels and (standalone or not own_paragraph) and equation_continues(before, after):

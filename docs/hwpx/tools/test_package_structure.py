@@ -194,7 +194,8 @@ class PackageStructureTest(unittest.TestCase):
             '</hp:equation></hp:run>', f'</hp:equation>{legacy}</hp:run>', 1)
         self.write_package(section=split)
         self.assertIn('proof-blank-native-box', self.issues())
-        native = SECTION.replace('<hp:script>f(x)</hp:script>', '<hp:script>a= {BOX{``` "(가)" ```}}</hp:script>')
+        native = SECTION.replace('<hp:script>f(x)</hp:script>', '<hp:script>a= {BOX{``` "(가)" ```}}</hp:script>').replace(
+            '<hp:equation id="6"', '<hp:equation id="6" version="Equation Version 60"')
         self.write_package(section=native)
         self.assertEqual(self.issues(), set())
 
