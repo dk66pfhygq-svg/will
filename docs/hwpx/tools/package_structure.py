@@ -1,4 +1,4 @@
-"""Check saved HWPX package structure and objective HWPX-1.1.9 settings."""
+"""Check saved HWPX package structure and objective HWPX-1.1.10 settings."""
 
 import argparse
 from collections import Counter
@@ -13,6 +13,7 @@ from zipfile import BadZipFile, ZipFile
 import zlib
 
 from answer_flow import audit_answer_flow
+from inline_proof_blanks import audit_inline_proof_blanks
 
 
 HWPML = "http://www.hancom.co.kr/hwpml/2011/"
@@ -360,6 +361,8 @@ def audit_package(path: Path, *, kind="exam"):
             if kind == "exam":
                 for finding in audit_answer_flow((name, xml[name]) for name in sections):
                     issues.append(Issue(finding["code"], finding["location"], finding["message"]))
+            for finding in audit_inline_proof_blanks((name, xml[name]) for name in sections):
+                issues.append(Issue(finding["code"], finding["location"], finding["message"]))
             check_page_numbers([(name, xml[name]) for name in sections], issues)
             scripts = [(name, node.get("id", ""), node.findtext(f"{PAR}script", ""))
                        for name in sections for node in xml[name].iter(f"{PAR}equation")]
