@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
+from statistics import median
 
 import fitz
 
@@ -288,6 +289,66 @@ def compare_folio_margins(previous, current):
     return None
 
 
+def matching_two_column_template(first, second):
+    """Match the paper and horizontal frame without using folios or body height."""
+    dimensions = zip(first["page_size_pt"], second["page_size_pt"], strict=True)
+    first_header, second_header = first["header"], second["header"]
+    return (all(abs(a - b) <= EDGE_PT for a, b in dimensions)
+            and all(abs(first_header[key] - second_header[key]) <= EDGE_PT
+                    for key in ("start", "end", "position"))
+            and abs(first_header["stroke"] - second_header["stroke"]) <= AXIS_PT
+            and abs(first["divider"]["position"] - second["divider"]["position"]) <= EDGE_PT)
+
+
+def repeated_rule_heights(pages):
+    """Check that the lower rules repeat at one height on like two-column pages."""
+    groups = []
+    for page in pages:
+        if page["layout"] != "two_columns" or not page["header"]:
+            continue
+        for group in groups:
+            if matching_two_column_template(group[0], page):
+                group.append(page)
+                break
+        else:
+            groups.append([page])
+
+    issues, reviews = [], []
+    for group in groups:
+        measurements = []
+        for page in group:
+            footer_y = round(page["footer"]["position"], 3) if page["footer"] else None
+            divider_y = round(page["divider"]["end"], 3)
+            measurements.append({"page": page["page"], "footer_y_pt": footer_y,
+                                 "divider_end_y_pt": divider_y,
+                                 "boundary_y_pt": divider_y if footer_y is None else footer_y})
+        ordered = sorted(measurements, key=lambda item: item["boundary_y_pt"])
+        if ordered[-1]["boundary_y_pt"] - ordered[0]["boundary_y_pt"] <= EDGE_PT:
+            continue
+        # Find the most frequently repeated height within print tolerance.
+        # A majority gives a reference without assuming the first page is correct.
+        left = 0
+        reference = []
+        for right, item in enumerate(ordered):
+            while item["boundary_y_pt"] - ordered[left]["boundary_y_pt"] > EDGE_PT:
+                left += 1
+            if right + 1 - left > len(reference):
+                reference = ordered[left:right + 1]
+        if len(reference) * 2 <= len(measurements):
+            reviews.append({"page": measurements[0]["page"], "code": "repeated_rule_height_ambiguous",
+                            "measurements": measurements})
+            continue
+        reference_y = median(item["boundary_y_pt"] for item in reference)
+        reference_pages = sorted(item["page"] for item in reference)
+        for item in measurements:
+            drift = item["boundary_y_pt"] - reference_y
+            if abs(drift) > EDGE_PT:
+                issues.append({**item, "code": "repeated_rule_height_drift",
+                               "reference_y_pt": round(reference_y, 3), "reference_pages": reference_pages,
+                               "drift_pt": round(drift, 3)})
+    return issues, reviews
+
+
 def audit_document(document, *, kind="exam", first_folio=1, full_width_pages=()):
     """Inspect final PDF geometry without inferring editability or source fidelity."""
     if kind not in {"exam", "solution"}:
@@ -309,6 +370,9 @@ def audit_document(document, *, kind="exam", first_folio=1, full_width_pages=())
         reports.append(report)
         issues.extend(failures)
         reviews.extend(observations)
+    drift_issues, ambiguous_heights = repeated_rule_heights(reports)
+    issues.extend(drift_issues)
+    reviews.extend(ambiguous_heights)
     return {"kind": kind, "page_count": len(document), "first_folio": first_folio,
             "pages": reports, "issues": issues, "reviews": reviews}
 

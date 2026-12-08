@@ -404,6 +404,32 @@ def cases_issues(script, matches, tokens, ends):
                 yield '경우식의 마지막 전 행은 값·조건 양쪽에 eqalign 빈 보조 행을 맞추어 배치'
 
 
+def composition_spacing_issues(tokens):
+    """Find infix Hancom composition operators missing their measured gaps."""
+    for index, token in enumerate(tokens):
+        if token.lower() not in {'circ', '∘'}:
+            continue
+        left, right = index - 1, index + 1
+        left_marks, right_marks = 0, 0
+        while left >= 0 and tokens[left].lower() in SPACING | STYLE:
+            left_marks += tokens[left] == '`'
+            left -= 1
+        while right < len(tokens) and tokens[right].lower() in SPACING | STYLE:
+            right_marks += tokens[right] == '`'
+            right += 1
+        if left < 0 or right == len(tokens):
+            continue
+        before, after = tokens[left], tokens[right]
+        indexed_function = left > 0 and before.isdigit() and tokens[left - 1] in {'_', '^'}
+        if not (before.isalpha() or before in {')', ']', '}'} or indexed_function):
+            continue
+        if not (after.isalpha() or after in {'(', '[', '{'}) or after.lower() == 'right':
+            continue
+        # A short backtick adds about 1.5pt at the 11pt equation size.
+        if (left_marks, right_marks) != (2, 2):
+            yield '합성기호 양옆에 약 3pt 간격을 위한 백틱 두 개씩 필요'
+
+
 def equation_issues(script):
     """Yield rule names for each occurrence that requires review."""
     for site in terminal_x_spacings(script):
@@ -417,6 +443,7 @@ def equation_issues(script):
     tokens = [match[0] for match in matches]
     ends = group_closings(tokens)
     italic = list(italic_tokens(tokens))
+    yield from composition_spacing_issues(tokens)
     yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
     for _ in conditional_probability_edits(script, matches, tokens, ends, italic):
         yield '조건부확률의 조건 구분 막대 양쪽에 백틱 한 개씩 필요'

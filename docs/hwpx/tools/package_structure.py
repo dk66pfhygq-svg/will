@@ -12,8 +12,10 @@ from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 import zlib
 
-from answer_flow import audit_answer_flow
+from answer_flow import audit_answer_flow, paragraph_content
+from equation_style import group_closings, is_set_definition
 from inline_proof_blanks import audit_inline_proof_blanks
+from statistics_spacing import TOKEN
 
 
 HWPML = "http://www.hancom.co.kr/hwpml/2011/"
@@ -284,6 +286,26 @@ def check_question(runs, texts, char_styles, place, issues):
         issues.append(Issue("question-text-size", place, f"{marker[0]} 뒤의 공백과 같은 문단 지문은 11pt여야 합니다."))
 
 
+def standalone_set_definition(script):
+    tokens = TOKEN.findall(script)
+    ends = group_closings(tokens)
+    return ends.get(3) == len(tokens) - 1 and is_set_definition(tokens, ends, 3)
+
+
+def check_split_set_definitions(paragraph, place, issues):
+    parts = paragraph_content(paragraph)
+    for before, separator, after in zip(parts, parts[1:], parts[2:]):
+        if before[0] != "math" or after[0] != "math":
+            continue
+        kind, value = separator
+        math_comma = kind == "math" and re.sub(r'[{}\s`~\"]', "", value) == ","
+        if value != "," and not math_comma:
+            continue
+        if standalone_set_definition(before[1]) and standalone_set_definition(after[1]):
+            issues.append(Issue("split-set-definitions", place,
+                                "쉼표로 잇는 두 집합 정의를 편집 가능한 수식 하나에 넣고, 사이 쉼표 뒤에 백틱 두 개를 두세요."))
+
+
 def body_paragraphs(element):
     for child in element:
         if child.tag in {f"{PAR}header", f"{PAR}footer"}:
@@ -302,6 +324,7 @@ def check_section(section, part, groups, kind, issues):
         runs = paragraph.findall(f"{PAR}run")
         texts = [run_text(run) for run in runs]
         place = f"{part} p[{index}] ID={paragraph.get('id', '없음')}"
+        check_split_set_definitions(paragraph, place, issues)
         if any(text.strip() for text in texts) or any(child.tag in LINE_OBJECTS for run in runs for child in run):
             style = groups["styles"].get(paragraph.get("styleIDRef", "0"))
             implied = style.get("paraPrIDRef", "0") if style is not None else "0"

@@ -25,10 +25,21 @@ class ReleaseAuditTests(unittest.TestCase):
             self.assertEqual(report["checks"]["package"]["status"], "fail")
             self.assertEqual(report["checks"]["equations"]["status"], "not_run")
             self.assertEqual(report["checks"]["print_layout"]["status"], "not_run")
+            self.assertEqual(report["checks"]["equation_ink"]["status"], "not_run")
+            self.assertEqual(report["checks"]["choice_fraction_alignment"]["status"], "not_run")
+            self.assertEqual(report["checks"]["equation_prose"]["status"], "not_run")
             self.assertEqual(report["checks"]["source_inventory"]["status"], "not_run")
             self.assertTrue(report["inputs"]["hwpx"]["sha256"])
             with self.assertRaisesRegex(ValueError, "HWPX 자동 검사 오류"):
                 require_hwpx(path)
+
+    def test_ink_probe_requires_final_print(self):
+        result = subprocess.run(
+            [sys.executable, "-B", str(CLI), "final.hwpx", "--ink-probe", "probe.hwpx", "probe.pdf"],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--pdf가 필요합니다", result.stderr)
 
 
 if __name__ == "__main__":

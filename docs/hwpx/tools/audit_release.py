@@ -19,6 +19,9 @@ PHASE_NAMES = {
     "print_provenance": "출력 PDF 식별",
     "print_layout": "PDF 지면",
     "line_flow": "PDF 줄바꿈",
+    "equation_ink": "PDF 수식 끝 획",
+    "choice_fraction_alignment": "PDF 분수 선지 높이",
+    "equation_prose": "PDF 수식과 조사 연결",
     "proof_followup": "증명 발문 배치",
     "source_inventory": "원본 문항대장 대조",
     "choice_values": "원본 선지 값 대조",
@@ -34,6 +37,10 @@ PRINT_FINDINGS = {
     "exam_full_width_forbidden": "문제지에 전폭 배치를 사용할 수 없음",
     "center_rule_missing": "문제지의 중앙 세로선이 빠짐",
     "body_crosses_divider": "문항 본문이나 개체가 두 단을 가로지름",
+    "repeated_rule_height_drift": "같은 쪽 틀에서 본문 하단선 높이가 달라짐",
+    "repeated_rule_height_ambiguous": "같은 쪽 틀에서 본문 하단선 높이 기준을 확인해야 함",
+    "equation_particle_gap": "수식 끝 획과 조사의 첫 획 사이가 넓음",
+    "equation_particle_wrapped": "조사가 앞줄 끝 수식에서 떨어져 다음 줄을 시작함",
 }
 
 
@@ -78,7 +85,52 @@ def hancom_export(metadata):
                for field in ("creator", "producer"))
 
 
-def check_print(path, *, kind, first_folio, full_width_pages, expected=None, native_proofs=None):
+def equation_print_results(document, hwpx, ink_probe):
+    import fitz
+
+    from choice_fraction_alignment import audit_choice_fraction_alignment
+    from equation_print import audit_ink, map_printed_equations
+    from print_equation_prose import audit_equation_prose, audit_wrapped_particles
+
+    equations, coverage = map_printed_equations(document, hwpx)
+    mapping_reviews = []
+    if coverage["unmapped_pages"] or coverage["planned_pages"] != coverage["printed_pages"]:
+        pages = ", ".join(map(str, coverage["unmapped_pages"]))
+        location = f"{pages}쪽" if pages else "전체"
+        mapping_reviews.append({"location": location, "message": "편집 수식과 출력 이미지를 모두 대응할 수 없음"})
+    ink_coverage = {"coverage": coverage}
+    if ink_probe is None:
+        ink_issues, ink_reviews = audit_ink(document, equations)
+    else:
+        probe_hwpx, probe_pdf = ink_probe
+        with fitz.open(probe_pdf) as reference:
+            if (not reference.is_pdf or reference.needs_pass or not len(reference)
+                    or not hancom_export(reference.metadata)):
+                raise ValueError("끝 획 대조에는 한컴에서 출력한 검수용 PDF가 필요합니다.")
+            probe_equations, probe_coverage = map_printed_equations(reference, probe_hwpx)
+            ink_coverage["probe_coverage"] = probe_coverage
+            ink_issues, ink_reviews = audit_ink(document, equations, probe_document=reference,
+                                               probe_equations=probe_equations)
+        if (not probe_equations or probe_coverage["unmapped_pages"]
+                or probe_coverage["planned_pages"] != probe_coverage["printed_pages"]):
+            ink_reviews.append({"message": "검수 사본의 편집 수식과 출력 이미지를 모두 대응할 수 없음"})
+    alignment_issues = audit_choice_fraction_alignment(document, equations)
+    prose_reviews = audit_equation_prose(document, equations)
+    phases = {
+        "equation_ink": {**check_result(ink_issues, reviews=ink_reviews + mapping_reviews), **ink_coverage},
+        "choice_fraction_alignment": {**check_result(alignment_issues, reviews=mapping_reviews), "coverage": coverage},
+        "equation_prose": {**check_result(audit_wrapped_particles(document, equations),
+                                           reviews=prose_reviews + mapping_reviews), "coverage": coverage},
+    }
+    if not equations and not mapping_reviews:
+        for phase in phases.values():
+            if not phase["reviews"]:
+                phase["status"] = "not_applicable"
+    return phases
+
+
+def check_print(path, *, kind, first_folio, full_width_pages, expected=None, native_proofs=None,
+                hwpx, ink_probe=None):
     try:
         import fitz
     except ImportError as error:
@@ -109,6 +161,8 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
         else:
             phases["line_flow"] = {"status": "not_applicable"}
             phases["proof_followup"] = {"status": "not_applicable"}
+        if not provenance_reviews:
+            phases.update(equation_print_results(document, hwpx, ink_probe))
         if expected is not None:
             from source_compare import compare
 
@@ -116,10 +170,13 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
     return phases
 
 
-def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, full_width_pages=()):
+def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, full_width_pages=(),
+                  ink_probe=None):
     """Return the coverage and findings for the artifacts explicitly supplied."""
     if expected is not None and kind != "exam":
         raise ValueError("원본 문항대장 대조는 문제지에 적용합니다.")
+    if ink_probe is not None and pdf is None:
+        raise ValueError("수식 끝 획 대조에는 --pdf가 필요합니다.")
     inputs = {"hwpx": file_identity(hwpx)}
     native_proofs = {} if pdf is not None and kind == "exam" else None
     phases = check_hwpx(hwpx, kind=kind, native_proofs=native_proofs)
@@ -141,10 +198,12 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
                 )
     if pdf is not None:
         inputs["pdf"] = file_identity(pdf)
+        if ink_probe is not None:
+            inputs["ink_probe_hwpx"], inputs["ink_probe_pdf"] = map(file_identity, ink_probe)
         phases.update(check_print(pdf, kind=kind, first_folio=first_folio,
                                   full_width_pages=full_width_pages,
                                   expected=source if source and "questions" in source else None,
-                                  native_proofs=native_proofs))
+                                  native_proofs=native_proofs, hwpx=hwpx, ink_probe=ink_probe))
     return {"kind": kind, "inputs": inputs, "checks": phases}
 
 
@@ -155,7 +214,8 @@ def report_text(report):
         print(f"{PHASE_NAMES[name]} — {status}" + (f" ({len(findings)}건)" if findings else ""))
         for item in findings:
             location = item.get("location") or (f'{item["page"]}쪽' if "page" in item else "")
-            question = f'{item["question"]}번' if item.get("question") is not None else ""
+            question = (f'{item.get("section") or ""} {item["question"]}번'.strip()
+                        if item.get("question") is not None else "")
             code = item.get("code") or item.get("issue")
             message = item.get("message") or PRINT_FINDINGS.get(code, code) or str(item)
             evidence = item.get("text") or item.get("script") or ""
@@ -166,6 +226,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("hwpx", type=Path, metavar="HWPX")
     parser.add_argument("--pdf", type=Path, help="PDF exported from the final HWPX in Hancom")
+    parser.add_argument("--ink-probe", type=Path, nargs=2, metavar=("HWPX", "PDF"),
+                        help="Roomier test equations and their Hancom PDF for checking clipped ink")
     parser.add_argument("--expected", type=Path, help="Independent question inventory JSON")
     parser.add_argument("--kind", choices=("exam", "solution"), default="exam")
     parser.add_argument("--first-folio", type=int, default=1)
@@ -179,7 +241,8 @@ def main():
         parser.error("쪽 배치 옵션에는 --pdf가 필요합니다.")
     try:
         result = audit_release(args.hwpx, pdf=args.pdf, expected=args.expected, kind=args.kind,
-                               first_folio=args.first_folio, full_width_pages=args.full_width_page)
+                               first_folio=args.first_folio, full_width_pages=args.full_width_page,
+                               ink_probe=args.ink_probe)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
     if args.json:

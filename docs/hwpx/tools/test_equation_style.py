@@ -28,6 +28,27 @@ class EquationStyleTest(unittest.TestCase):
             with self.subTest(valid=valid):
                 self.assertEqual([], list(equation_issues(valid)))
 
+    def test_function_composition_spacing_tracks_each_operator(self):
+        rule = '합성기호 양옆'
+        for script, count in (
+                ('(h circ g) prime (5)', 1),
+                ('f ` circ `` g', 1),
+                ('f `` CIRC ` g', 1),
+                ('f ``` ∘ `` g', 1),
+                ('(f circ f circ f)(x)=1', 2),
+                ('(f `` circ `` f circ f)(x)=1', 1),
+                ('h_2 `circ` f=g', 1)):
+            with self.subTest(script=script):
+                self.assertEqual(count, sum(rule in issue for issue in equation_issues(script)))
+        for script in (
+                '(h `` circ `` g) prime (5)', '(f ` ` CIRC ` ` g)(x)',
+                'f `` ∘ `` LEFT ( g `` circ `` h RIGHT )',
+                'h_2 `` circ `` f=g',
+                '"f circ g"', '"f ∘ g"', 'circ', '∘', '{circ}', 'f(circ)',
+                'circumference=f(x)', '90^{circ}', 'x=(90∘C)', 'f circ RIGHT )'):
+            with self.subTest(script=script):
+                self.assertFalse(any(rule in issue for issue in equation_issues(script)))
+
     def test_physical_spaces_between_sets_and_visible_operators(self):
         prefix = 'X=LEFT { 1,`2 RIGHT },'
         suffix = 'Y=LEFT { 1,`2,`3 RIGHT }'
@@ -147,7 +168,7 @@ class EquationStyleTest(unittest.TestCase):
     def test_coordinates_lists_and_set_builders_use_distinct_spacing(self):
         valid = ('(x,` y)`` (x>0)', 'rm A,`B,`C', '(x,` y)(x+y)',
                  'LEFT ( {1} over {2},` 2 RIGHT )', 'LEFT { x` | ` x>0 RIGHT }',
-                 'A=LEFT { x` vert ` (f circ g)(x)=f(x),``x"는 실수" RIGHT }',
+                 'A=LEFT { x` vert ` (f `` circ `` g)(x)=f(x),``x"는 실수" RIGHT }',
                  'LEFT {1,`2,`3 RIGHT },``X=LEFT {a_{n} RIGHT }', 'p(x>0, y>0)')
         for script in valid:
             with self.subTest(script=script):

@@ -17,6 +17,7 @@ SCORE_HEAD = re.compile(r"\[\s*(?:\d{1,2}\s*(?:점\s*)?)?$")
 SCORE_TAIL = re.compile(r"^\s*(?:\d{1,2}\s*)?(?:점\s*)?\]")
 CONDITION = re.compile(r"\(\s*단\s*,\s*$")
 ENDING = re.compile(r"(?:다|라|은|는|이|가|을|를|시오)[.?!。]\)?(?:\s*\[\s*\d{1,2}\s*점\s*\])?")
+CONNECTIVE = re.compile(r"고[,，]")
 QUESTION = re.compile(r"(\d{1,3})\.")
 BASELINE_TOLERANCE_PT = 0.28
 
@@ -101,7 +102,7 @@ def adjacent_image(line, images, axis, *, before):
 
 
 def short_ending(line, previous):
-    if not ENDING.fullmatch(line.text) or previous is None:
+    if not (ENDING.fullmatch(line.text) or CONNECTIVE.match(line.text)) or previous is None:
         return False
     if previous.column != line.column or previous.baseline >= line.baseline:
         return False
@@ -130,6 +131,10 @@ def review_page(page):
         else:
             continue
         owners = [n for y, n in questions[line.column] if y <= line.baseline + BASELINE_TOLERANCE_PT]
+        if not owners and line.column == 1 and questions[0]:
+            # A question that ends below the divider's left side can continue
+            # before the first numbered question in the right column.
+            owners = [questions[0][-1][1]]
         finding = dict(page=page.number + 1, question=owners[-1] if owners else None, issue=issue,
                        baseline_pt=round(line.baseline, 2), text=line.text)
         if issue == "split_score":

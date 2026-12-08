@@ -7,18 +7,18 @@ from native_layout import audit_document
 
 def print_page(document, *, folio=1, folio_side=None, folio_y=822,
                center_start=70, center_end=790, footer=True,
-               footer_start=31, footer_stroke=0.33, footer_gap=False,
-               header=True, body=True, folio_inset=31):
+               footer_start=31, footer_stroke=0.33, footer_gap=False, footer_y=790,
+               header=True, header_y=57, body=True, folio_inset=31):
     page = document.new_page(width=595, height=841)
     if header:
-        page.draw_line((31, 57), (564, 57), width=0.33)
+        page.draw_line((31, header_y), (564, header_y), width=0.33)
     if center_start is not None:
         page.draw_line((297.5, center_start), (297.5, center_end), width=0.33)
     if footer and footer_gap:
-        page.draw_line((footer_start, 790), (295, 790), width=footer_stroke)
-        page.draw_line((300, 790), (564, 790), width=footer_stroke)
+        page.draw_line((footer_start, footer_y), (295, footer_y), width=footer_stroke)
+        page.draw_line((300, footer_y), (564, footer_y), width=footer_stroke)
     elif footer:
-        page.draw_line((footer_start, 790), (564, 790), width=footer_stroke)
+        page.draw_line((footer_start, footer_y), (564, footer_y), width=footer_stroke)
     page.insert_text((31, 45), "Mathematics")
     if body:
         page.insert_text((36, 85), "1. First problem")
@@ -87,6 +87,49 @@ class NativeLayoutTests(unittest.TestCase):
         self.assertEqual(finding["outside_and_lower_margin_pt"][0], 35)
         self.assertEqual(finding["other_margins_pt"][0], 31)
         self.assertAlmostEqual(finding["other_margins_pt"][1] - finding["outside_and_lower_margin_pt"][1], 2)
+
+    def test_repeated_rule_height_flags_outlier_with_intact_divider_join(self):
+        with fitz.open() as document:
+            print_page(document, folio=19, center_end=793.25, footer_y=793.25)
+            print_page(document, folio=20, center_end=790.125, footer_y=790.125)
+            print_page(document, folio=21, center_end=790.375, footer_y=790.375)
+            report = audit_document(document, first_folio=19)
+        self.assertEqual(report["reviews"], [])
+        issue, = report["issues"]
+        self.assertEqual(issue, {"page": 1, "code": "repeated_rule_height_drift",
+                                 "footer_y_pt": 793.25, "divider_end_y_pt": 793.25,
+                                 "boundary_y_pt": 793.25, "reference_y_pt": 790.25,
+                                 "reference_pages": [2, 3], "drift_pt": 3})
+
+    def test_repeated_rule_height_reports_ambiguous_reference(self):
+        with fitz.open() as document:
+            print_page(document, folio=1)
+            print_page(document, folio=2, center_end=794, footer_y=794)
+            report = audit_document(document)
+        self.assertEqual(report["issues"], [])
+        observation, = report["reviews"]
+        self.assertEqual(observation["code"], "repeated_rule_height_ambiguous")
+        self.assertEqual([v["boundary_y_pt"] for v in observation["measurements"]], [790, 794])
+
+    def test_repeated_rule_height_separates_different_headers(self):
+        with fitz.open() as document:
+            print_page(document, folio=1, header_y=53, center_end=782, footer_y=782)
+            print_page(document, folio=2)
+            print_page(document, folio=3)
+            report = audit_document(document)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["reviews"], [])
+
+    def test_repeated_rule_height_excludes_full_width_solution_and_allows_optional_footer(self):
+        with fitz.open() as document:
+            print_page(document, folio=1, center_start=None, footer_y=780)
+            print_page(document, folio=2, center_start=170, footer=False, body=False).insert_text(
+                (31, 185), "Answer explanation"
+            )
+            print_page(document, folio=3)
+            report = audit_document(document, kind="solution", full_width_pages=[1])
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["reviews"], [])
 
     def test_crossing_body_ink_uses_object_bounds(self):
         with fitz.open() as document:

@@ -126,6 +126,30 @@ class PackageStructureTest(unittest.TestCase):
         self.write_package(section=split.replace('</hp:p><hp:p id="22" paraPrIDRef="0">', ''))
         self.assertEqual(self.issues(), set())
 
+    def test_set_definitions_joined_by_a_comma_require_one_editable_equation(self):
+        first = 'X=LEFT { 1,`2,`3 RIGHT }'
+        second = 'Y=LEFT { 0,`1 RIGHT }'
+        equation = '<hp:equation id="{}" font="HancomEQN" baseUnit="1100"><hp:script>{}</hp:script></hp:equation>'
+        first_object = SECTION.index('<hp:equation id="6"')
+        after_object = SECTION.index('</hp:equation>', first_object) + len('</hp:equation>')
+        base = SECTION[:first_object] + '{}' + SECTION[after_object:]
+        for comma in ('<hp:t>, </hp:t>', '<hp:t>,<hp:lineBreak/></hp:t>', equation.format(20, '{,``}')):
+            with self.subTest(comma=comma):
+                self.write_package(section=base.format(equation.format(6, first) + comma + equation.format(21, second)))
+                issues = validate_package(self.path)
+                self.assertEqual([issue.code for issue in issues], ['split-set-definitions'])
+                self.assertIn('Contents/section0.xml p[1] ID=1', issues[0].location)
+
+        self.write_package(section=base.format(equation.format(6, f'{first},``{second}')))
+        report = check_hwpx(self.path)
+        self.assertEqual(report['package']['status'], 'pass')
+        self.assertEqual(report['equations']['status'], 'pass')
+
+        for comma, next_script in (('<hp:t>, 그리고 </hp:t>', second), ('<hp:t>, </hp:t>', 'y=2')):
+            with self.subTest(comma=comma, next_script=next_script):
+                self.write_package(section=base.format(equation.format(6, first) + comma + equation.format(21, next_script)))
+                self.assertEqual(self.issues(), set())
+
     def test_archive_xml_and_missing_member(self):
         self.path.write_bytes(b"not a zip")
         self.assertEqual(self.issues(), {"archive"})

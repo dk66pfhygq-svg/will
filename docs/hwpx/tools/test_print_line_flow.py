@@ -80,6 +80,14 @@ class PrintLineFlowTests(unittest.TestCase):
         finding, = review_page(page)
         self.assertEqual(finding["issue"], "short_ending")
 
+    def test_short_connective_fragment_and_right_column_question_continuation(self):
+        _, page = self.make_page()
+        self.text(page, 315, 112, "극소이")
+        self.text(page, 315, 134, "고, 극댓값")
+        finding, = review_page(page)
+        self.assertEqual((finding["issue"], finding["question"], finding["text"]),
+                         ("short_ending", 20, "고, 극댓값"))
+
 
 if __name__ == "__main__":
     unittest.main()
