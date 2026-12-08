@@ -12,11 +12,11 @@ COMPACT_WIDTH = 2600
 COMPACT_HEIGHT = 1400
 ORDINARY_BASELINE = 88
 BASELINE_TOLERANCE = 3
-# Matching Hancom output reaches at least 2.5pt from bracket ink to box border.
-# Each value is the measured equation control width and minimum saved outer margin sum.
+# The minimum saved outer margins preserve a 2.5pt ink gap across Hancom print and reopen.
+# Match each measured equation control width before applying its margin requirement.
 CALIBRATED_CLEARANCE = {
-    ("left", "rm B it ("): (1152, 126),
-    ("left", "rm D it ("): (1210, 126),
+    ("left", "rm B it ("): (1152, 206),
+    ("left", "rm D it ("): (1210, 206),
     ("right", ")"): (500, 206),
 }
 

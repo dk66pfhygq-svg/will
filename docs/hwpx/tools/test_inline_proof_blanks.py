@@ -110,13 +110,24 @@ class InlineProofBlankTest(unittest.TestCase):
     def test_clearance_sums_the_two_outer_margins_for_measured_fragments(self):
         opening = ordinary_equation("25", "rm  B  it (", 88, width=1152, right=56)
         closing = ordinary_equation("26", ")", 88, width=500, left=56)
-        tight = opening + rectangle("21", "(가)", 2600, 1400, left=69, right=149) + closing
+        tight = opening + rectangle("21", "(가)", 2600, 1400, left=149, right=149) + closing
         issues = findings(table(paragraph("11", tight)))
         self.assertEqual([item["code"] for item in issues], ["inline-proof-blank-clearance"] * 2)
-        self.assertEqual([item["margin_pt"] for item in issues], [1.25, 2.05])
-        self.assertEqual([item["minimum_margin_pt"] for item in issues], [1.26, 2.06])
-        spaced = opening + rectangle("21", "(가)", 2600, 1400, left=70, right=150) + closing
+        self.assertEqual([item["margin_pt"] for item in issues], [2.05, 2.05])
+        self.assertEqual([item["minimum_margin_pt"] for item in issues], [2.06, 2.06])
+        spaced = opening + rectangle("21", "(가)", 2600, 1400, left=150, right=150) + closing
         self.assertEqual(findings(table(paragraph("11", spaced))), [])
+
+    def test_coordinate_margin_calibrated_only_to_first_print_is_flagged(self):
+        for point, width in (("B", 1152), ("D", 1210)):
+            with self.subTest(point=point):
+                opening = ordinary_equation("25", f"rm {point} it (", 88, width=width, right=56)
+                blank = rectangle("21", "(가)", 2600, 1400, left=70)
+                closing = ordinary_equation("26", ", ` -rm sin it ` a)", 88)
+                issues = findings(table(paragraph("11", opening + blank + closing)))
+                self.assertEqual([item["code"] for item in issues], ["inline-proof-blank-clearance"])
+                self.assertEqual(issues[0]["margin_pt"], 1.26)
+                self.assertEqual(issues[0]["minimum_margin_pt"], 2.06)
 
     def test_clearance_skips_unmeasured_widths_scripts_and_explicit_spaces(self):
         left = ordinary_equation("25", "rm B it (", 88, width=1153)
