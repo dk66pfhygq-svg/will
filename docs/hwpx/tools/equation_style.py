@@ -487,30 +487,51 @@ def cases_issues(script, matches, tokens, ends):
                 yield '경우식의 마지막 전 행은 값·조건 양쪽에 eqalign 빈 보조 행을 맞추어 배치'
 
 
-def composition_spacing_issues(tokens):
-    """Find infix Hancom composition operators missing their measured gaps."""
+def is_composition_spacing(token):
+    return token in SPACING or (token.startswith('"') and token[1:-1].isspace())
+
+
+def infix_compositions(tokens):
+    """Locate genuine composition operators and their neighboring operands."""
+    operators = {'circ', '∘'}
     for index, token in enumerate(tokens):
-        if token.lower() not in {'circ', '∘'}:
+        if token.lower() not in operators:
             continue
         left, right = index - 1, index + 1
-        left_marks, right_marks = 0, 0
-        while left >= 0 and tokens[left].lower() in SPACING | STYLE:
-            left_marks += tokens[left] == '`'
+        while left >= 0 and (tokens[left].lower() in STYLE or is_composition_spacing(tokens[left])):
             left -= 1
-        while right < len(tokens) and tokens[right].lower() in SPACING | STYLE:
-            right_marks += tokens[right] == '`'
+        while right < len(tokens) and (tokens[right].lower() in STYLE or is_composition_spacing(tokens[right])):
             right += 1
         if left < 0 or right == len(tokens):
             continue
         before, after = tokens[left], tokens[right]
+        if before.lower() in operators | {'left', 'right'} or after.lower() in operators | {'right'}:
+            continue
         indexed_function = left > 0 and before.isdigit() and tokens[left - 1] in {'_', '^'}
         if not (before.isalpha() or before in {')', ']', '}'} or indexed_function):
             continue
-        if not (after.isalpha() or after in {'(', '[', '{'}) or after.lower() == 'right':
+        if not (after.isalpha() or after in {'(', '[', '{'}):
             continue
-        # A short backtick adds about 1.5pt at the 11pt equation size.
-        if (left_marks, right_marks) != (2, 2):
-            yield '합성기호 양옆에 약 3pt 간격을 위한 백틱 두 개씩 필요'
+        yield left, index, right
+
+
+def composition_spacing_issues(tokens):
+    for left, _, right in infix_compositions(tokens):
+        if any(is_composition_spacing(token) for token in tokens[left + 1:right]):
+            yield '합성기호 양옆의 백틱·물결표·따옴표 속 빈칸을 지우고 CIRC 기본 간격 사용'
+
+
+def normalize_composition(script):
+    """Use the CIRC operator's built-in spacing and preserve the operands."""
+    matches = list(TOKEN.finditer(script))
+    tokens = [match[0] for match in matches]
+    for left, index, right in reversed(list(infix_compositions(tokens))):
+        before = [token for token in tokens[left + 1:index] if token.lower() in STYLE]
+        after = [token for token in tokens[index + 1:right] if token.lower() in STYLE]
+        replacement = ' ' + ' '.join([*before, 'CIRC', *after]) + ' '
+        start, stop = matches[left].end(), matches[right].start()
+        script = script[:start] + replacement + script[stop:]
+    return script
 
 
 def equation_issues(script):

@@ -21,6 +21,7 @@ PHASE_NAMES = {
     "line_flow": "PDF 줄바꿈",
     "equation_ink": "PDF 수식 끝 획",
     "choice_fraction_alignment": "PDF 분수 선지 높이",
+    "choice_layout": "PDF 선지 배치",
     "equation_prose": "PDF 수식과 조사 연결",
     "proof_followup": "증명 발문 배치",
     "source_inventory": "원본 문항대장 대조",
@@ -85,7 +86,7 @@ def hancom_export(metadata):
                for field in ("creator", "producer"))
 
 
-def equation_print_results(document, hwpx, ink_probe):
+def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None):
     import fitz
 
     from choice_fraction_alignment import audit_choice_fraction_alignment
@@ -126,6 +127,13 @@ def equation_print_results(document, hwpx, ink_probe):
         for phase in phases.values():
             if not phase["reviews"]:
                 phase["status"] = "not_applicable"
+    if exam_pages is not None:
+        from choice_layout import audit_choice_layout
+
+        issues, measurements = audit_choice_layout(document, equations, exam_pages)
+        phases["choice_layout"] = {**check_result(issues, reviews=mapping_reviews), "measurements": measurements}
+        if not measurements and not issues and not mapping_reviews:
+            phases["choice_layout"]["status"] = "not_applicable"
     return phases
 
 
@@ -161,8 +169,10 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
         else:
             phases["line_flow"] = {"status": "not_applicable"}
             phases["proof_followup"] = {"status": "not_applicable"}
+            phases["choice_layout"] = {"status": "not_applicable"}
         if not provenance_reviews:
-            phases.update(equation_print_results(document, hwpx, ink_probe))
+            phases.update(equation_print_results(document, hwpx, ink_probe,
+                                                 exam_pages=layout["pages"] if kind == "exam" else None))
         if expected is not None:
             from source_compare import compare
 

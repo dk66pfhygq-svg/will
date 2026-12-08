@@ -5,10 +5,10 @@ import re
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from choice_layout import MARKERS, is_compact_choice_grid
 from statistics_spacing import SECTION
 
 
-MARKERS = '①②③④⑤'
 NUMBER = re.compile(r'([1-9][0-9]*)\.')
 SIGNED_INTEGER = r'[+-]?\s*[0-9]+'
 HANCOM_OPERAND = rf'(?:\{{\s*{SIGNED_INTEGER}\s*\}}|{SIGNED_INTEGER})'
@@ -90,7 +90,9 @@ def choices_in_grid(table):
         cells[position] = cell_contents(cell)
     markers = [(row, col, text) for (row, col), content in sorted(cells.items())
                if content is not None and not content[1] and (text := content[0].strip()) in tuple(MARKERS)]
-    if ''.join(marker for _, _, marker in markers) != MARKERS:
+    if (''.join(marker for _, _, marker in markers) != MARKERS
+            and not is_compact_choice_grid([(marker, col, row) for row, col, marker in markers],
+                                           row_tolerance=0, col_tolerance=0)):
         return None
     if any((row, col + 1) not in cells for row, col, _ in markers):
         return None

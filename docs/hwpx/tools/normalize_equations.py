@@ -6,12 +6,12 @@ import json
 import sys
 
 from equation_parentheses import normalize_parentheses, parenthesis_edits
-from equation_style import normalize_logarithms
+from equation_style import normalize_composition, normalize_logarithms
 from statistics_spacing import terminal_x_spacings
 
 
 def normalize_equation(script):
-    """Apply the parenthesis and logarithm conventions to one equation script."""
+    """Apply the parenthesis, logarithm, and composition conventions."""
     new_closings = {pair.closing for pair in parenthesis_edits(script)}
     if new_closings:
         # Retain the existing backtick and the visible clearance at a plain X.
@@ -19,7 +19,7 @@ def normalize_equation(script):
                     if site.conforms and site.closing_offset in new_closings)
         for position in sorted(cushions, reverse=True):
             script = script[:position] + ' " " ' + script[position:]
-    return normalize_logarithms(normalize_parentheses(script))
+    return normalize_composition(normalize_logarithms(normalize_parentheses(script)))
 
 
 def main():

@@ -94,6 +94,14 @@ def marker_center(page, box):
     return (origin + (rows[0][0] + rows[-1][0] + 1) / 2) / PIXELS_PER_PT
 
 
+def nearby_marker(glyphs, marker, box):
+    """Return a unique adjacent printed marker, using the same PDF geometry for choices."""
+    matches = [glyph for printed, glyph in glyphs if printed == marker
+               and -1 <= box.x0 - glyph.x1 <= 13
+               and box.y0 + 2 <= (glyph.y0 + glyph.y1) / 2 <= box.y1 - 2]
+    return matches[0] if len(matches) == 1 else None
+
+
 def longest_run(columns):
     start = previous = columns[0]
     longest = 1
@@ -170,12 +178,9 @@ def audit_choice_fraction_alignment(document, equations, *, tolerance_pt=1.0):
         box = fitz.Rect(equation['bbox'])
         if box.is_empty or box not in page.rect:
             continue
-        matches = [glyph for printed, glyph in markers_by_page[number] if printed == marker
-                   and -1 <= box.x0 - glyph.x1 <= 13
-                   and box.y0 + 2 <= (glyph.y0 + glyph.y1) / 2 <= box.y1 - 2]
-        if len(matches) != 1:
+        glyph = nearby_marker(markers_by_page[number], marker, box)
+        if glyph is None:
             continue
-        glyph = matches[0]
         center = marker_center(page, glyph)
         bar = fraction_rule_center(page, box, scope=scope, outer_sign=script.lstrip().startswith(('+', '-', '−')))
         if center is None or bar is None or abs(bar - center) <= tolerance_pt:

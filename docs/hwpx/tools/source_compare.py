@@ -19,6 +19,7 @@ import re
 
 import fitz
 
+from choice_layout import MARKERS, is_compact_choice_grid
 from proof_followup import vector_geometry
 
 
@@ -147,6 +148,18 @@ def report_location(page, region, line):
     return dict(page=page, region=region, bbox_pt=[round(value, 2) for value in line.box])
 
 
+def matches_compact_options(wanted, observed):
+    if wanted != MARKERS or sorted(observed["options"]) != list(MARKERS):
+        return False
+    locations = observed["option_locations"]
+    if len({(where["page"], where["region"]) for where in locations}) != 1:
+        return False
+    boxes = (where["bbox_pt"] for where in locations)
+    points = [(marker, box[0], (box[1] + box[3]) / 2)
+              for marker, box in zip(observed["options"], boxes, strict=True)]
+    return is_compact_choice_grid(points)
+
+
 def read_observed(document, sections, page_layout, issues):
     observed, page_reports = [], []
     active = None
@@ -245,7 +258,7 @@ def compare(document, expected):
         if actual["scores"] != score:
             issues.append(dict(issue="score", severity="fail", expected=score,
                                observed=actual["scores"], **location))
-        if actual["options"] != record["options"]:
+        if actual["options"] != record["options"] and not matches_compact_options(record["options"], actual):
             issues.append(dict(issue="option_markers", severity="fail", expected=record["options"],
                                observed=actual["options"], **location))
     for remaining in pending.values():

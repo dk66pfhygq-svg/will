@@ -6,8 +6,10 @@ from zipfile import ZipFile
 
 from equation_parentheses import normalize_parentheses
 from equation_style import (
-    equation_issues, fix_conditional_probability_spacing, normalize_logarithms, require_equation_style,
+    equation_issues, fix_conditional_probability_spacing, normalize_composition, normalize_logarithms,
+    require_equation_style,
 )
+from normalize_equations import normalize_equation
 
 
 class EquationStyleTest(unittest.TestCase):
@@ -34,23 +36,44 @@ class EquationStyleTest(unittest.TestCase):
     def test_function_composition_spacing_tracks_each_operator(self):
         rule = '합성기호 양옆'
         for script, count in (
-                ('(h circ g) prime (5)', 1),
                 ('f ` circ `` g', 1),
+                ('f CIRC`g', 1),
+                ('f~CIRC g', 1),
+                ('f " " CIRC g', 1),
+                ('f CIRC " " g', 1),
                 ('f `` CIRC ` g', 1),
                 ('f ``` ∘ `` g', 1),
-                ('(f circ f circ f)(x)=1', 2),
+                ('(f ` circ f CIRC ` f)(x)=1', 2),
                 ('(f `` circ `` f circ f)(x)=1', 1),
                 ('h_2 `circ` f=g', 1)):
             with self.subTest(script=script):
                 self.assertEqual(count, sum(rule in issue for issue in equation_issues(script)))
         for script in (
-                '(h `` circ `` g) prime (5)', '(f ` ` CIRC ` ` g)(x)',
-                'f `` ∘ `` LEFT ( g `` circ `` h RIGHT )',
-                'h_2 `` circ `` f=g',
-                '"f circ g"', '"f ∘ g"', 'circ', '∘', '{circ}', 'f(circ)',
+                '(h circ g) prime (5)', '(f CIRC f CIRC f)(x)=1',
+                'f ∘ LEFT ( g circ h RIGHT )', 'h_2 CIRC f=g',
+                '"f ` circ ` g"', '"f ` ∘ ` g"', 'circ', '∘', '{circ}', 'f(circ)',
                 'circumference=f(x)', '90^{circ}', 'x=(90∘C)', 'f circ RIGHT )'):
             with self.subTest(script=script):
                 self.assertFalse(any(rule in issue for issue in equation_issues(script)))
+
+    def test_composition_normalization_does_not_remove_unrelated_spacing(self):
+        for before, after in (
+                ('f `` circ `` f`CIRC~g', 'f CIRC f CIRC g'),
+                ('f`rm CIRC it~g', 'f rm CIRC it g'),
+                ('f" "`CIRC`"   "g', 'f CIRC g'),
+                ('h_2`circ`f=g', 'h_2 CIRC f=g'),
+                ('f∘LEFT ( ` g circ h ` RIGHT )', 'f CIRC LEFT ( ` g CIRC h ` RIGHT )'),
+                ('f CIRC LEFT ( g " " RIGHT )', 'f CIRC LEFT ( g " " RIGHT )'),
+                ('f CIRC " g " + " "', 'f CIRC " g " + " "'),
+                ('"f `circ` g"+90^{`circ}', '"f `circ` g"+90^{`circ}'),
+                ('f circ ` circ g', 'f circ ` circ g')):
+            with self.subTest(before=before):
+                self.assertEqual(after, normalize_composition(before))
+                self.assertEqual(after, normalize_composition(after))
+        self.assertEqual(
+            'LEFT ( f CIRC f RIGHT ) LEFT ( x RIGHT )+rm ln it ` t',
+            normalize_equation('(f `` circ `` f)(x)+ln t'),
+        )
 
     def test_physical_spaces_between_sets_and_visible_operators(self):
         prefix = 'X=LEFT { 1,`2 RIGHT },'
@@ -171,7 +194,7 @@ class EquationStyleTest(unittest.TestCase):
     def test_coordinates_lists_and_set_builders_use_distinct_spacing(self):
         valid = ('(x,` y)`` (x>0)', 'rm A,`B,`C', '(x,` y)(x+y)',
                  'LEFT ( {1} over {2},` 2 RIGHT )', 'LEFT { x` | ` x>0 RIGHT }',
-                 'A=LEFT { x` vert ` (f `` circ `` g)(x)=f(x),``x"는 실수" RIGHT }',
+                 'A=LEFT { x` vert ` (f CIRC g)(x)=f(x),``x"는 실수" RIGHT }',
                  'LEFT {1,`2,`3 RIGHT },``X=LEFT {a_{n} RIGHT }', 'p(x>0, y>0)')
         for script in valid:
             with self.subTest(script=script):

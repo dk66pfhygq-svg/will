@@ -2,7 +2,7 @@ import unittest
 
 import fitz
 
-from source_compare import compare
+from source_compare import compare, matches_compact_options
 
 
 def entry(number, score, choices="", section="공통"):
@@ -61,6 +61,26 @@ class SourceComparisonTests(unittest.TestCase):
         self.assertEqual({item["issue"] for item in report["issues"]}, {"score", "option_markers"})
         for item in report["issues"]:
             self.assertEqual((item["question"], item["page"], item["region"]), (4, 1, 1))
+
+    def test_exact_two_column_three_row_options_preserve_marker_identity(self):
+        for fifth_x, expected_status in ((40, "pass"), (166, "fail")):
+            with self.subTest(fifth_x=fifth_x):
+                document = self.make_document()
+                page = self.add_page(document)
+                self.question(page, 26, 31, 93, 3)
+                for marker, x, y in (("③", 166, 140), ("①", 40, 140), ("④", 166, 174),
+                                     ("②", 40, 174), ("⑤", fifth_x, 208)):
+                    page.insert_text((x, y), marker, fontname="korea", fontsize=11)
+                result = compare(document, dict(questions=[entry(26, 3, "①②③④⑤")]))
+                self.assertEqual(result["status"], expected_status, result["issues"])
+
+    def test_compact_layout_handles_hancom_right_marker_emitted_first(self):
+        locations = [dict(page=1, region=1, bbox_pt=[x, y, x + 77, y + 36])
+                     for x, y in ((168, 618), (34, 618), (168, 651), (34, 651), (34, 680))]
+        observed = dict(options="③①④②⑤", option_locations=locations)
+        self.assertTrue(matches_compact_options("①②③④⑤", observed))
+        locations[2]["region"] = 2
+        self.assertFalse(matches_compact_options("①②③④⑤", observed))
 
     def test_order_mismatch_is_distinct_from_missing_and_unexpected_question(self):
         document = self.make_document()
