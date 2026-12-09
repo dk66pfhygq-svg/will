@@ -22,7 +22,7 @@ def prose_choices(content):
         first = row[0]
         if not first or first[0][0] != "text" or not first[0][1].startswith(marker):
             return []
-        if len(row) == 2 and first != [("text", marker)]:
+        if len(row) == 2 and (first != [("text", marker)] or not row[1]):
             return []
         parts = ([("text", first[0][1][1:]), *first[1:]] if len(row) == 1 else row[1])
         if any(kind == "object" for kind, _ in parts):
