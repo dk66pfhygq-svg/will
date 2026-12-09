@@ -2,7 +2,7 @@
 
 from io import BytesIO
 import json
-from math import hypot, isfinite, sqrt
+from math import exp, hypot, isfinite, pi, sqrt
 from pathlib import PurePosixPath
 from zipfile import ZipFile
 
@@ -30,6 +30,12 @@ def ordinate(curve, x):
         return scale * sqrt(polynomial(curve['radicand'], x)) + shift
     if kind == 'rational':
         return polynomial(curve['numerator'], x) / polynomial(curve['denominator'], x)
+    if kind == 'normal_density':
+        sigma = curve['sigma']
+        if not isfinite(sigma) or sigma <= 0:
+            raise ValueError('정규분포의 표준편차는 양수여야 합니다.')
+        z = (x - curve['mean']) / sigma
+        return exp(-0.5 * z * z) / (sigma * sqrt(2 * pi))
     raise ValueError(f'알 수 없는 그래프 함수 유형 {kind!r}')
 
 

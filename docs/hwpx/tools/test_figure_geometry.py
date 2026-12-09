@@ -1,6 +1,6 @@
 import json
 from io import BytesIO
-from math import sin
+from math import exp, pi, sin, sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -49,6 +49,20 @@ class FigureGeometryTest(unittest.TestCase):
         tilted = Image.new('L', (302, 150), 'white')
         ImageDraw.Draw(tilted).line([(20, 73), (280, 91)], fill='black', width=3)
         self.assertIn('figure_ink_off_geometry', [r['issue'] for r in self.audit(tilted, figure)[0]])
+
+    def test_normal_density_requires_its_normalized_peak(self):
+        figure = {'map': {'origin': [120, 175], 'scale': [30, 180]},
+                  'curves': [{'name': 'N', 'kind': 'normal_density', 'mean': 1, 'sigma': 0.6,
+                              'domain': [-0.6, 2.6]}]}
+        for amplitude, expected in ((1, []), (0.72, ['figure_ink_off_geometry'])):
+            with self.subTest(amplitude=amplitude):
+                image = Image.new('L', (225, 180), 'white')
+                xs = [i / 50 for i in range(-30, 131)]
+                ys = [amplitude * exp(-((x - 1) / 0.6) ** 2 / 2) / (0.6 * sqrt(2 * pi)) for x in xs]
+                points = [(120 + 30 * x, 175 - 180 * y) for x, y in zip(xs, ys)]
+                ImageDraw.Draw(image).line(points, fill='black', width=3)
+                findings, _ = self.audit(image, figure)
+                self.assertEqual([item['issue'] for item in findings], expected)
 
 
 if __name__ == '__main__':
