@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
+from audit_release import audit_release
 from figure_provenance import audit_figure_provenance, embedded_figures
 from test_package_structure import CONTAINER, HEADER, MANIFEST, PNG, SECTION
 
@@ -114,6 +115,14 @@ class FigureProvenanceTest(unittest.TestCase):
         self.write_package()
         with self.assertRaisesRegex(ValueError, "중복"):
             self.audit(self.record(), self.record())
+
+    def test_release_runs_provenance_only_when_given_an_evidence_ledger(self):
+        self.write_package()
+        self.assertEqual(audit_release(self.path)["checks"]["figure_provenance"]["status"], "not_run")
+        self.ledger.write_text('{"figures":[]}', encoding="utf-8")
+        review = audit_release(self.path, figure_provenance=self.ledger)["checks"]["figure_provenance"]
+        self.assertEqual(review["status"], "review")
+        self.assertEqual(review["reviews"][0]["code"], "figure-provenance-missing")
 
 
 if __name__ == "__main__":
