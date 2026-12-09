@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from audit_release import require_hwpx
+from audit_release import audit_release, require_hwpx
 
 
 CLI = Path(__file__).with_name("audit_release.py")
@@ -42,6 +42,29 @@ class ReleaseAuditTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("--pdf가 필요합니다", result.stderr)
+
+    def test_solution_heading_layout_runs_without_answer_ledger(self):
+        import fitz
+        from test_solution_answers import write_solution_hwpx
+
+        with TemporaryDirectory() as folder:
+            hwpx = Path(folder) / "solution.hwpx"
+            pdf = Path(folder) / "print.pdf"
+            write_solution_hwpx(hwpx, [("1", "5")], [("1번", "5")])
+            with fitz.open() as doc:
+                page = doc.new_page(width=480, height=560)
+                page.draw_line((24, 40), (456, 40))
+                page.draw_line((24, 510), (456, 510))
+                page.draw_line((240, 58), (240, 510))
+                page.insert_text((30, 80), "선택형 1번 극댓값", fontname="korea", fontsize=10)
+                page.insert_text((30, 110), "정답 5", fontname="korea", fontsize=10)
+                doc.save(pdf)
+
+            self.assertEqual(audit_release(hwpx, kind="solution")["checks"]
+                             ["solution_heading_alignment"]["status"], "not_run")
+            checks = audit_release(hwpx, kind="solution", pdf=pdf)["checks"]
+            self.assertEqual(checks["solution_heading_alignment"]["status"], "fail", checks)
+            self.assertEqual(checks["solution_pdf_answers"]["status"], "not_run")
 
 
 if __name__ == "__main__":

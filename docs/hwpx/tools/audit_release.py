@@ -33,6 +33,7 @@ PHASE_NAMES = {
     "choice_values": "원본 선지 값 대조",
     "solution_answers": "해설 HWPX 문항 번호와 정답 대조",
     "solution_pdf_answers": "출력 PDF 해설 문항 번호와 정답 대조",
+    "solution_heading_alignment": "출력 PDF 해설 첫 줄 정답의 오른쪽 정렬",
 }
 STATUS_NAMES = {"pass": "표시 사항 없음", "fail": "실패", "review": "검토 필요",
                 "not_run": "미실시", "not_applicable": "해당 없음"}
@@ -69,6 +70,23 @@ PRINT_FINDINGS = {
     "printed_heading_visibility_unconfirmed": "문항 제목이 실제 출력에 보이는지 확인해야 함",
     "printed_answer_fragments_detached": "떨어진 출력 문자들을 하나의 정답으로 읽을 수 없음",
     "printed_answer_mismatch": "출력 정답이 원본 대장과 다름",
+    "solution_heading_frame_unconfirmed": "해설이 있는 단의 본문 경계를 확인해야 함",
+    "solution_heading_page_unreadable": "이 쪽에서 해설 첫 줄을 판독할 수 없음",
+    "solution_headings_unconfirmed": "출력 PDF에서 해설 첫 줄을 찾을 수 없음",
+    "solution_heading_visibility_unconfirmed": "문항 정보와 정답이 실제 출력에 보이는지 확인해야 함",
+    "solution_heading_label_overlap": "왼쪽 문항 정보와 오른쪽 정답이 겹침",
+    "solution_heading_column_inset_unconfirmed": "해당 단의 안쪽 여백을 확인해야 함",
+    "solution_heading_graphic_answer_unconfirmed": "그림이나 수식으로 인쇄된 답의 끝을 확인해야 함",
+    "solution_heading_answer_value_missing": "첫 줄의 정답 표지 뒤에 실제 답이 없음",
+    "solution_heading_answer_fragments_detached": "출력에서 답의 글자나 기호가 멀리 떨어져 있음",
+    "solution_heading_answer_label_detached": "정답 표지와 실제 답이 한 묶음으로 보이지 않을 만큼 떨어져 있음",
+    "solution_heading_offset_answer_unconfirmed": "위아래로 나뉘어 인쇄된 수식의 위치를 확인해야 함",
+    "solution_heading_topic_missing": "문항 번호와 정답 사이에 풀이 유형이 없음",
+    "solution_heading_count_unconfirmed": "인쇄된 문항 첫 줄의 개수가 원본 대장과 다름",
+    "solution_heading_answer_missing": "문항 첫 줄 오른쪽에서 정답을 찾을 수 없음",
+    "solution_answer_repeated_below_heading": "첫 줄에 표시한 정답이 별도 줄에 중복됨",
+    "solution_answer_on_separate_line": "문항 정보와 정답이 서로 다른 줄에 있음",
+    "solution_answer_not_right_aligned": "정답 끝이 해당 단의 본문 오른쪽 끝과 어긋남",
 }
 
 
@@ -198,6 +216,7 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
         if kind == "exam":
             from manual_wrap import audit_manual_wrap
 
+            phases["solution_heading_alignment"] = {"status": "not_applicable"}
             manual = [] if provenance_reviews else audit_manual_wrap(document, hwpx, layout["pages"])
             phases["line_flow"] = check_result(audit_line_flow(document), reviews=manual)
             if not provenance_reviews:
@@ -211,6 +230,10 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
                             for item in proof if item["status"] != KEEP_TWO_COLUMNS]
             phases["proof_followup"] = {**check_result([], reviews=needs_review), "measurements": proof}
         else:
+            from solution_heading_alignment import audit_solution_heading_alignment
+
+            phases["solution_heading_alignment"] = audit_solution_heading_alignment(
+                document, page_layout=layout["pages"], records=solution_questions)
             phases["line_flow"] = {"status": "not_applicable"}
             phases["score_placement"] = {"status": "not_applicable"}
             phases["proof_followup"] = {"status": "not_applicable"}

@@ -136,7 +136,7 @@ def cell_rows(table):
 
 
 OBJECT = '\ufffc'
-SPACES = {PAR + name for name in ('tab', 'lineBreak', 'nbSpace', 'fwSpace')}
+INLINE_SPACE = {PAR + 'tab': '\t', PAR + 'lineBreak': '\n', PAR + 'nbSpace': ' ', PAR + 'fwSpace': ' '}
 
 
 def paragraph_value(paragraph):
@@ -146,7 +146,7 @@ def paragraph_value(paragraph):
             if child.tag == PAR + 't':
                 parts.append(child.text or '')
                 for inline in child:
-                    parts.extend((' ' if inline.tag in SPACES else OBJECT, inline.tail or ''))
+                    parts.extend((INLINE_SPACE.get(inline.tag, OBJECT), inline.tail or ''))
             elif child.tag == PAR + 'equation':
                 parts.append(child.findtext(PAR + 'script') or OBJECT)
             elif child.tag != PAR + 'tbl':
@@ -243,7 +243,8 @@ def read_grid(table, member, issues):
     return observed
 
 
-ANSWER_MARK = re.compile(r'(?:\[\s*(?:정답|답)\s*\]|(?<!\w)(?:정답|답)(?=\s|[:：①-⑳\ufffc]|$))\s*[:：]?\s*(.*)$')
+ANSWER_MARK = re.compile(r'(?:\[\s*(?:정답|답)\s*\]|(?<!\w)(?:정답|답)(?=\s|[:：①-⑳+−±\d\-\ufffc]|$))'
+                         r'\s*[:：]?\s*(.*)$', re.DOTALL)
 REFERENCE = '해설참조'
 
 
