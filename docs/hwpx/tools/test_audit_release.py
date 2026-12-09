@@ -66,6 +66,36 @@ class ReleaseAuditTests(unittest.TestCase):
             self.assertEqual(checks["solution_heading_alignment"]["status"], "fail", checks)
             self.assertEqual(checks["solution_pdf_answers"]["status"], "not_run")
 
+    def test_solution_spacing_in_print_without_answer_ledger(self):
+        import fitz
+        from test_solution_answers import write_solution_hwpx
+
+        with TemporaryDirectory() as folder:
+            hwpx = Path(folder) / "solution.hwpx"
+            pdf = Path(folder) / "print.pdf"
+            write_solution_hwpx(hwpx, [("1", "5"), ("2", "4")], [("1번", "5"), ("2번", "4")])
+            self.assertEqual(audit_release(hwpx, kind="solution")["checks"]
+                             ["solution_question_spacing"]["status"], "not_run")
+            for distance, status in [(18, "fail"), (36, "pass")]:
+                with self.subTest(distance=distance):
+                    with fitz.open() as doc:
+                        page = doc.new_page(width=480, height=560)
+                        page.draw_line((24, 40), (456, 40))
+                        page.draw_line((24, 510), (456, 510))
+                        page.draw_line((240, 58), (240, 510))
+                        y = 76
+                        for question, answer in [(1, 5), (2, 4)]:
+                            page.insert_text((30, y), f"선택형 {question}번 극값", fontname="korea", fontsize=10)
+                            page.insert_text((188, y), f"정답 {answer}", fontname="korea", fontsize=10)
+                            for prose in ["함수를 미분한다.", "도함수의 부호를 살핀다.", "극값을 구한다."]:
+                                y += 18
+                                page.insert_text((30, y), prose, fontname="korea", fontsize=10)
+                            y += distance
+                        doc.save(pdf)
+                    checks = audit_release(hwpx, kind="solution", pdf=pdf)["checks"]
+                    phase = checks["solution_question_spacing"]
+                    self.assertEqual(phase["status"], status, phase)
+
 
 if __name__ == "__main__":
     unittest.main()
