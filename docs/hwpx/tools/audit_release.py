@@ -34,6 +34,7 @@ PHASE_NAMES = {
     "solution_answers": "해설 HWPX 문항 번호와 정답 대조",
     "solution_pdf_answers": "출력 PDF 해설 문항 번호와 정답 대조",
     "solution_heading_alignment": "출력 PDF 해설 첫 줄 정답의 오른쪽 정렬",
+    "solution_question_spacing": "출력 PDF 해설 문항 사이의 빈 줄",
 }
 STATUS_NAMES = {"pass": "표시 사항 없음", "fail": "실패", "review": "검토 필요",
                 "not_run": "미실시", "not_applicable": "해당 없음"}
@@ -217,6 +218,7 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
             from manual_wrap import audit_manual_wrap
 
             phases["solution_heading_alignment"] = {"status": "not_applicable"}
+            phases["solution_question_spacing"] = {"status": "not_applicable"}
             manual = [] if provenance_reviews else audit_manual_wrap(document, hwpx, layout["pages"])
             phases["line_flow"] = check_result(audit_line_flow(document), reviews=manual)
             if not provenance_reviews:
@@ -231,8 +233,11 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
             phases["proof_followup"] = {**check_result([], reviews=needs_review), "measurements": proof}
         else:
             from solution_heading_alignment import audit_solution_heading_alignment
+            from solution_question_spacing import audit_solution_question_spacing
 
             phases["solution_heading_alignment"] = audit_solution_heading_alignment(
+                document, page_layout=layout["pages"], records=solution_questions)
+            phases["solution_question_spacing"] = audit_solution_question_spacing(
                 document, page_layout=layout["pages"], records=solution_questions)
             phases["line_flow"] = {"status": "not_applicable"}
             phases["score_placement"] = {"status": "not_applicable"}
