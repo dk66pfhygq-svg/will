@@ -316,8 +316,12 @@ def body_paragraphs(element):
 
 
 def check_section(section, part, groups, kind, issues):
+    from table_layout import stored_table_issues
+
     char_styles = groups["charProperties"]
     para_styles = groups["paraProperties"]
+    if kind == "exam":
+        issues.extend(Issue(*finding) for finding in stored_table_issues(section, part, para_styles, groups["styles"]))
     for node in section.iter(f"{PAR}equation"):
         check_equation(node, part, issues)
     for index, paragraph in enumerate(body_paragraphs(section), start=1):

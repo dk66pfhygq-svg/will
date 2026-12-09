@@ -6,8 +6,8 @@ import re
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
-from equation_parentheses import parenthesis_edits, parenthesis_issues
-from statistics_spacing import TOKEN, hwpx_equations, terminal_x_spacings
+from equation_parentheses import PHANTOM, parenthesis_edits, parenthesis_issues
+from statistics_spacing import DECORATORS, TOKEN, hwpx_equations, hwpx_sections, terminal_x_spacings
 
 
 TILDE_OR_QUOTE = re.compile(r'"(?:\\.|[^"\\])*"|~+', re.DOTALL)
@@ -21,6 +21,10 @@ NONSCALAR = {'vec', 'matrix', 'pmatrix', 'dmatrix', 'bmatrix', 'vmatrix'}
 RELATION = {'=', '<', '>', '≤', '≥', '≠', 'leq', 'geq', 'neq', 'in', 'notin', '∈', '∉'}
 HANGUL = re.compile('[가-힣]')
 SIMPLE_ITEM = re.compile(r'[A-Za-z]|[-+]?\d+(?:\.\d+)?')
+DENSITY_LEAD = re.compile(r'확률\s*밀도\s*함수(?:가|는|를)?(?:\s*다음과\s*같다\.?)?[\s:：]*$')
+ROMAN_SEGMENT_SCALAR = re.compile(
+    r'(?P<segment>\s*(?i:bar)\s*\{\s*(?i:rm)\s+[A-Z]{2}\s*\})\s*(?P<right>=\s*[a-z]\s*)\Z',
+)
 
 
 def group_closings(tokens):
@@ -77,6 +81,45 @@ def parenthesis_operator(tokens, opening):
     while operator >= 0 and tokens[operator].lower() in SPACING | STYLE:
         operator -= 1
     return operator
+
+
+def terminal_by_edits(script, matches, tokens, ends, italic):
+    """Find the spacing after a visible italic B or Y before a round RIGHT )."""
+    hidden = [(start, stop) for start, stop in ends.items()
+              if start and tokens[start - 1].lower() in PHANTOM]
+    for opening, closing in ends.items():
+        if (not opening or tokens[opening] != '(' or tokens[closing] != ')'
+                or tokens[opening - 1].lower() != 'left' or tokens[closing - 1].lower() != 'right'
+                or any(start < opening < stop for start, stop in hidden)):
+            continue
+        right = closing - 1
+        letter = right - 1
+        while letter > opening and is_script_spacing(tokens[letter]):
+            letter -= 1
+        if letter <= opening or tokens[letter] not in {'B', 'Y'} or not italic[letter]:
+            continue
+        before = letter - 1
+        while before > opening and tokens[before].lower() in STYLE | SPACING:
+            before -= 1
+        if tokens[before].lower() in DECORATORS:
+            continue
+        if not gap_is(script, matches, letter + 1, right, '`'):
+            yield matches[letter].end(), matches[right].start(), tokens[letter]
+
+
+def normalize_terminal_by_spacing(script):
+    """Use one Hancom short space before the closing parenthesis after italic B or Y."""
+    matches = list(TOKEN.finditer(script))
+    tokens = [match[0] for match in matches]
+    edits = terminal_by_edits(script, matches, tokens, group_closings(tokens), list(italic_tokens(tokens)))
+    for start, stop, _ in sorted(edits, reverse=True):
+        script = script[:start] + ' ` ' + script[stop:]
+    return script
+
+
+def normalize_segment_scalar_style(script):
+    """Restore italic for a lone variable equated to an upright segment length."""
+    return ROMAN_SEGMENT_SCALAR.sub(r'\g<segment> it \g<right>', script)
 
 
 def conditional_probability_edits(script, matches, tokens, ends, italic):
@@ -454,7 +497,8 @@ def case_cell(tokens, ends, start, stop):
     return start + 2, blank_rows
 
 
-def cases_issues(script, matches, tokens, ends):
+def case_rows(tokens, ends):
+    """Read case rows without counting row and column separators inside nested cells."""
     for opening, closing in ends.items():
         if not opening or tokens[opening] != '{' or tokens[opening - 1].lower() != 'cases':
             continue
@@ -466,6 +510,11 @@ def cases_issues(script, matches, tokens, ends):
             continue
         if not all(start < column < stop for start, column, stop in rows):
             continue
+        yield rows
+
+
+def cases_issues(script, matches, tokens, ends):
+    for rows in case_rows(tokens, ends):
         single_column = all(column + 1 == stop for _, column, stop in rows)
         if not single_column and any(column + 1 == stop for _, column, stop in rows):
             continue
@@ -487,7 +536,45 @@ def cases_issues(script, matches, tokens, ends):
                 yield '경우식의 마지막 전 행은 값·조건 양쪽에 eqalign 빈 보조 행을 맞추어 배치'
 
 
-def is_composition_spacing(token):
+def missing_density_case_padding(script):
+    """Find an unpadded two-branch probability density cases expression."""
+    tokens = TOKEN.findall(script)
+    ends = group_closings(tokens)
+    for rows in case_rows(tokens, ends):
+        if len(rows) != 2 or any(column + 1 == stop for _, column, stop in rows):
+            continue
+        start, column, stop = rows[0]
+        _, value_rows = case_cell(tokens, ends, start, column)
+        _, condition_rows = case_cell(tokens, ends, column + 1, stop)
+        if not (value_rows or condition_rows):
+            return True
+    return False
+
+
+def audit_density_case_spacing(path):
+    """Check explicitly introduced density formulas in a paragraph or its direct successor."""
+    for section, body in hwpx_sections(path):
+        for parent in (body, *body.iterfind('.//{*}subList')):
+            lead_in = False
+            for paragraph in parent.iterfind('./{*}p'):
+                prose = ''
+                has_equation = False
+                for item in paragraph.iterfind('./{*}run/*'):
+                    kind = item.tag.rsplit('}', 1)[-1]
+                    if kind == 't':
+                        prose += ''.join(item.itertext())
+                    elif kind == 'equation':
+                        if DENSITY_LEAD.search(prose) or (lead_in and not has_equation and not prose.strip()):
+                            script = item.findtext('./{*}script', '')
+                            if missing_density_case_padding(script):
+                                yield (section, item.get('id', ''),
+                                       '두 분기 확률밀도함수의 첫 값과 조건에 eqalign 빈 보조 행을 한 개씩 배치',
+                                       script)
+                        has_equation = True
+                lead_in = bool(DENSITY_LEAD.search(prose))
+
+
+def is_script_spacing(token):
     return token in SPACING or (token.startswith('"') and token[1:-1].isspace())
 
 
@@ -498,9 +585,9 @@ def infix_compositions(tokens):
         if token.lower() not in operators:
             continue
         left, right = index - 1, index + 1
-        while left >= 0 and (tokens[left].lower() in STYLE or is_composition_spacing(tokens[left])):
+        while left >= 0 and (tokens[left].lower() in STYLE or is_script_spacing(tokens[left])):
             left -= 1
-        while right < len(tokens) and (tokens[right].lower() in STYLE or is_composition_spacing(tokens[right])):
+        while right < len(tokens) and (tokens[right].lower() in STYLE or is_script_spacing(tokens[right])):
             right += 1
         if left < 0 or right == len(tokens):
             continue
@@ -517,7 +604,7 @@ def infix_compositions(tokens):
 
 def composition_spacing_issues(tokens):
     for left, _, right in infix_compositions(tokens):
-        if any(is_composition_spacing(token) for token in tokens[left + 1:right]):
+        if any(is_script_spacing(token) for token in tokens[left + 1:right]):
             yield '합성기호 양옆의 백틱·물결표·따옴표 속 빈칸을 지우고 CIRC 기본 간격 사용'
 
 
@@ -551,6 +638,10 @@ def equation_issues(script):
     yield from parenthesis_issues(script, parentheses)
     yield from composition_spacing_issues(tokens)
     yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
+    for _, _, letter in terminal_by_edits(script, matches, tokens, ends, italic):
+        yield f'이탤릭 {letter} 바로 뒤와 닫는 소괄호 앞에 백틱 한 개 필요'
+    if ROMAN_SEGMENT_SCALAR.fullmatch(script):
+        yield '바로선 선분 이름 뒤의 스칼라 변수는 it로 이탤릭 복원'
     for _ in conditional_probability_edits(script, matches, tokens, ends, italic):
         yield '조건부확률의 조건 구분 막대 양쪽에 백틱 한 개씩 필요'
     yield from fraction_issues(tokens, ends)
@@ -584,6 +675,7 @@ def audit_equation_style(path):
     for section, object_id, script in hwpx_equations(path):
         for rule in equation_issues(script):
             yield section, object_id, rule, script
+    yield from audit_density_case_spacing(path)
 
 
 def require_equation_style(path):

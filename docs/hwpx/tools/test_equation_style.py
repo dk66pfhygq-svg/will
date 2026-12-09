@@ -6,8 +6,8 @@ from zipfile import ZipFile
 
 from equation_parentheses import normalize_parentheses
 from equation_style import (
-    equation_issues, fix_conditional_probability_spacing, normalize_composition, normalize_logarithms,
-    require_equation_style,
+    audit_density_case_spacing, equation_issues, fix_conditional_probability_spacing,
+    normalize_composition, normalize_logarithms, normalize_terminal_by_spacing, require_equation_style,
 )
 from normalize_equations import normalize_equation
 
@@ -103,9 +103,42 @@ class EquationStyleTest(unittest.TestCase):
         self.assert_rule('n(A^{C} ` )', '여사건으로 끝나는 확률·원소 수')
         self.assert_rule('rm P it LEFT ( A cap B^{` C} RIGHT )', '여사건으로 끝나는 확률·원소 수')
         self.assert_rule('rm P it (A cap B^{C})', '여사건으로 끝나는 확률·원소 수')
-        for script in ('AB^{C}+y', 'f(B^{C})', 'rm B^{C}', 'rm P it (A^{C} cup B)'):
+        for script in ('AB^{C}+y', 'f(B^{C})', 'rm B^{C}', 'rm P it (A^{C} cup B `)'):
             with self.subTest(script=script):
                 self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
+
+    def test_terminal_italic_b_y_spacing_preserves_other_math(self):
+        sample = 'rm P it LEFT ( A^{C} ` RIGHT )=rm P it LEFT ( B RIGHT )'
+        expected = sample.replace('B RIGHT', 'B ` RIGHT')
+        compounds = ('rm P it LEFT ( B ` vert ` B RIGHT )+rm E it LEFT ( aY RIGHT )'
+                     '+rm E it LEFT ( 2Y RIGHT )+rm E it LEFT ( Y^{2} RIGHT )')
+        self.assertEqual(expected, normalize_terminal_by_spacing(sample))
+        self.assertEqual(expected, normalize_terminal_by_spacing(expected))
+        self.assert_rule(sample, '이탤릭 B 바로 뒤')
+        self.assertEqual(compounds.replace(' B RIGHT', ' B ` RIGHT').replace(' 2Y RIGHT', ' 2Y ` RIGHT'),
+                         normalize_terminal_by_spacing(compounds))
+        for source in ('rm E it (Y)', 'rm E it LEFT ( Y `` RIGHT )', 'rm E it LEFT ( Y " " RIGHT )'):
+            with self.subTest(source=source):
+                self.assertEqual('rm E it LEFT ( Y ` RIGHT )', normalize_equation(source))
+        for source in ('rm P it LEFT ( rm B RIGHT )', 'rm P it LEFT ( rm B it RIGHT )',
+                       'rm E it LEFT ( Y^{2} RIGHT )', 'rm E it LEFT ( Y_1 RIGHT )',
+                       'rm E it LEFT ( bar Y RIGHT )', 'rm E it LEFT ( bar{Y} RIGHT )',
+                       'rm P it LEFT ( B^{` C} ` RIGHT )', 'rm E it LEFT ( y RIGHT )',
+                       'LEFT [ x, ` B RIGHT )', 'phantom{LEFT ( B RIGHT )}', '"LEFT ( Y RIGHT )"'):
+            with self.subTest(source=source):
+                self.assertEqual(source, normalize_terminal_by_spacing(source))
+                self.assertFalse(any('바로 뒤와 닫는 소괄호' in issue for issue in equation_issues(source)))
+
+    def test_italic_scalar_following_an_upright_segment(self):
+        for source in ('bar {rm PQ}=k', 'bar {rm PF}=k', 'BAR {RM AB} = t'):
+            with self.subTest(source=source):
+                self.assert_rule(source, '스칼라 변수는 it')
+                fixed = normalize_equation(source)
+                self.assertIn('} it =', fixed)
+                self.assertEqual([], list(equation_issues(fixed)))
+        for source in ('bar {rm PQ}=7', 'bar {rm PQ} it =k', 'bar {rm PQ}=it k',
+                       'bar {rm PQ}=rm QR', 'bar {PQ}=k', '"bar {rm PQ}=k"'):
+            self.assertEqual(source, normalize_equation(source))
 
     def test_mean_bar_extends_inside_mark_and_needs_scalable_statistical_group(self):
         # 2021학년도 사관학교 가형 23번, 2026학년도 사관학교 확률과 통계.
@@ -284,6 +317,42 @@ class EquationStyleTest(unittest.TestCase):
         self.assert_rule(three.replace('`` (x>a)', 'eqalign{`` (x>a) # }'), '마지막 행에 eqalign')
         self.assert_rule(one_column.replace('eqalign{x+y=1 # }', 'x+y=1'), '한 열 연립식')
         self.assert_rule(one_column.replace('x-y=2', 'eqalign{x-y=2 # }'), '한 열 연립식')
+
+    def test_two_branch_case_padding_is_required_in_the_density_definition(self):
+        bare = ('f LEFT ( x RIGHT )=cases{ `` 2kx & `` LEFT ( 0 LEQ x<1 RIGHT ) # '
+                '`` k LEFT ( 3-x RIGHT ) & `` LEFT ( 1 LEQ x LEQ 3 RIGHT )}')
+        fixed = bare.replace('`` 2kx & `` LEFT ( 0 LEQ x<1 RIGHT ) #',
+                             'eqalign{`` 2kx # } & eqalign{`` LEFT ( 0 LEQ x<1 RIGHT ) # } #')
+        self.assertEqual([], list(equation_issues(bare)))
+        self.assertEqual([], list(equation_issues(fixed)))
+        for prose, script, follows, detected in (
+                ('연속확률변수의 확률밀도함수가', bare, True, True),
+                ('연속확률변수의 확률 밀도 함수는 다음과 같다.', bare, True, True),
+                ('확률밀도함수가', bare, False, True),
+                ('확률밀도함수가', fixed, True, False),
+                ('함수는', bare, True, False),
+                ('확률밀도함수의 그래프가 다음과 같을 때,', bare, True, False),
+        ):
+            with self.subTest(prose=prose, script=script, follows=follows):
+                body = Element('section')
+                first = SubElement(body, 'p')
+                SubElement(SubElement(first, 'run'), 't').text = prose
+                paragraph = SubElement(body, 'p') if follows else first
+                equation = SubElement(SubElement(paragraph, 'run'), 'equation', id='400137')
+                SubElement(equation, 'script').text = script
+                with tempfile.TemporaryDirectory() as directory:
+                    dest = Path(directory) / 'problem.hwpx'
+                    with ZipFile(dest, 'w') as book:
+                        book.writestr('Contents/section0.xml', tostring(body))
+                    findings = list(audit_density_case_spacing(dest))
+                    self.assertEqual(detected, bool(findings))
+                    if detected:
+                        self.assertEqual('400137', findings[0][1])
+                        self.assertIn('eqalign', findings[0][2])
+                        with self.assertRaisesRegex(ValueError, '확률밀도함수'):
+                            require_equation_style(dest)
+                    else:
+                        require_equation_style(dest)
 
     def test_saved_hwpx_applies_prior_and_new_rules(self):
         with tempfile.TemporaryDirectory() as directory:

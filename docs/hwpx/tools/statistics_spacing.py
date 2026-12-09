@@ -101,15 +101,19 @@ def terminal_x_spacings(script):
             yield Spacing(operator, matches[x].end() - 1, marks, matches[closing].start())
 
 
-def hwpx_equations(path):
-    """Read editable equation scripts, with their stored locations, from an HWPX."""
+def hwpx_sections(path):
+    """Read the editable body sections of an HWPX."""
     with ZipFile(path) as book:
         for section in book.namelist():
-            if not SECTION.fullmatch(section):
-                continue
-            body = ElementTree.fromstring(book.read(section))
-            for equation in body.iterfind('.//{*}equation'):
-                yield section, equation.get('id', ''), equation.findtext('./{*}script', '')
+            if SECTION.fullmatch(section):
+                yield section, ElementTree.fromstring(book.read(section))
+
+
+def hwpx_equations(path):
+    """Read editable equation scripts, with their stored locations, from an HWPX."""
+    for section, body in hwpx_sections(path):
+        for equation in body.iterfind('.//{*}equation'):
+            yield section, equation.get('id', ''), equation.findtext('./{*}script', '')
 
 
 def audit_hwpx(path):
