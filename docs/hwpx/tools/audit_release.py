@@ -21,6 +21,7 @@ PHASE_NAMES = {
     "line_flow": "PDF 줄바꿈",
     "view_alignment": "PDF 보기 항목 시작선",
     "table_layout": "PDF 증명 상자와 표 배치",
+    "figure_provenance": "내장 그림 출처와 재작도",
     "figure_geometry": "내장 그래프와 도형의 기하",
     "equation_ink": "PDF 수식 끝 획",
     "choice_fraction_alignment": "PDF 분수 선지 높이",
@@ -198,7 +199,7 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
 
 
 def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, full_width_pages=(),
-                  ink_probe=None, figure_geometry=None):
+                  ink_probe=None, figure_geometry=None, figure_provenance=None):
     """Return the coverage and findings for the artifacts explicitly supplied."""
     if expected is not None and kind != "exam":
         raise ValueError("원본 문항대장 대조는 문제지에 적용합니다.")
@@ -208,6 +209,19 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
     native_proofs = {} if pdf is not None and kind == "exam" else None
     phases = check_hwpx(hwpx, kind=kind, native_proofs=native_proofs)
     phases.update({name: {"status": "not_run"} for name in PHASE_NAMES if name not in phases})
+    if figure_provenance is not None:
+        from figure_provenance import audit_figure_provenance
+
+        inputs["figure_provenance"] = file_identity(figure_provenance)
+        try:
+            issues, reviews, coverage = audit_figure_provenance(hwpx, figure_provenance)
+            result = check_result(issues, reviews=reviews)
+            if result["status"] == "pass" and not coverage["embedded_assets"]:
+                result["status"] = "not_applicable"
+            result["coverage"] = coverage
+        except (OSError, ValueError, ParseError, BadZipFile) as error:
+            result = check_result([], reviews=[{"message": f"그림 출처 대장을 읽을 수 없음 ({error})"}])
+        phases["figure_provenance"] = result
     if figure_geometry is not None:
         from figure_geometry import audit_figure_geometry
 
@@ -267,6 +281,8 @@ def main():
     parser.add_argument("--ink-probe", type=Path, nargs=2, metavar=("HWPX", "PDF"),
                         help="Roomier test equations and their Hancom PDF for checking clipped ink")
     parser.add_argument("--expected", type=Path, help="Independent question inventory JSON")
+    parser.add_argument("--figure-provenance", type=Path,
+                        help="Complete inventory of embedded figures and their source and redraw records")
     parser.add_argument("--figure-geometry", type=Path,
                         help="Independently solved curves and diagram geometry to compare with embedded images")
     parser.add_argument("--kind", choices=("exam", "solution"), default="exam")
@@ -282,7 +298,8 @@ def main():
     try:
         result = audit_release(args.hwpx, pdf=args.pdf, expected=args.expected, kind=args.kind,
                                first_folio=args.first_folio, full_width_pages=args.full_width_page,
-                               ink_probe=args.ink_probe, figure_geometry=args.figure_geometry)
+                               ink_probe=args.ink_probe, figure_geometry=args.figure_geometry,
+                               figure_provenance=args.figure_provenance)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
     if args.json:
