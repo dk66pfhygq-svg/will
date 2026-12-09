@@ -25,6 +25,13 @@ DENSITY_LEAD = re.compile(r'확률\s*밀도\s*함수(?:가|는|를)?(?:\s*다음
 ROMAN_SEGMENT_SCALAR = re.compile(
     r'(?P<segment>\s*(?i:bar)\s*\{\s*(?i:rm)\s+[A-Z]{2}\s*\})\s*(?P<right>=\s*[a-z]\s*)\Z',
 )
+SLANTED_PARALLEL = '⫽'
+VERTICAL_PARALLEL = {'parallel', '∥'}
+PARALLEL_STYLE_RULE = '평행 관계에는 오른쪽으로 기울어진 한글 수식 기호 사용'
+POINT_LABEL = r'[A-Z](?:\s*_\s*(?:\d+|\{\s*\d+\s*\}))?'
+SEGMENT_LABEL = rf'{POINT_LABEL}\s*{POINT_LABEL}'
+BARRED_SEGMENT = re.compile(rf'\s*(?:(?i:rm|it)\s+)*(?i:bar|overline)\s*'
+                           rf'(?:\{{\s*(?:(?i:rm|it)\s+)*{SEGMENT_LABEL}\s*\}}|{SEGMENT_LABEL})\s*\Z')
 
 
 def group_closings(tokens):
@@ -578,17 +585,22 @@ def is_script_spacing(token):
     return token in SPACING or (token.startswith('"') and token[1:-1].isspace())
 
 
+def infix_neighbors(tokens, index):
+    left, right = index - 1, index + 1
+    while left >= 0 and (tokens[left].lower() in STYLE or is_script_spacing(tokens[left])):
+        left -= 1
+    while right < len(tokens) and (tokens[right].lower() in STYLE or is_script_spacing(tokens[right])):
+        right += 1
+    return left, right
+
+
 def infix_compositions(tokens):
     """Locate genuine composition operators and their neighboring operands."""
     operators = {'circ', '∘'}
     for index, token in enumerate(tokens):
         if token.lower() not in operators:
             continue
-        left, right = index - 1, index + 1
-        while left >= 0 and (tokens[left].lower() in STYLE or is_script_spacing(tokens[left])):
-            left -= 1
-        while right < len(tokens) and (tokens[right].lower() in STYLE or is_script_spacing(tokens[right])):
-            right += 1
+        left, right = infix_neighbors(tokens, index)
         if left < 0 or right == len(tokens):
             continue
         before, after = tokens[left], tokens[right]
@@ -621,6 +633,74 @@ def normalize_composition(script):
     return script
 
 
+def vertical_parallel_sites(tokens):
+    """Find explicit parallel operators and unambiguous infix vertical signs."""
+    if len(tokens) == 1 and tokens[0].lower() == 'parallel':
+        yield 0
+        return
+    bare_bars = []
+    for index, token in enumerate(tokens):
+        if token.lower() not in VERTICAL_PARALLEL:
+            continue
+        left, right = infix_neighbors(tokens, index)
+        before = tokens[left] if left >= 0 else ''
+        after = tokens[right] if right < len(tokens) else ''
+        if before.lower() in {'left', 'right'}:
+            continue
+        indexed_line = left > 0 and before.isdigit() and tokens[left - 1] in {'_', '^'}
+        starts_left = before.isalpha() or before in {')', ']', '}'} or indexed_line
+        starts_right = after.isalpha() or after in {'(', '[', '{'}
+        has_operands = (starts_left and starts_right and before.lower() not in VERTICAL_PARALLEL
+                        and after.lower() not in VERTICAL_PARALLEL | {'right'})
+        if token == '∥':
+            bare_bars.append(index if has_operands else None)
+        elif has_operands:
+            yield index
+    # Two bare U+2225 signs can delimit a norm adjoining other expressions.
+    if len(bare_bars) == 1 and bare_bars[0] is not None:
+        yield bare_bars[0]
+
+
+def parallel_relation_spans(script, matches, tokens):
+    for index in vertical_parallel_sites(tokens):
+        yield matches[index].span()
+    for index, token in enumerate(tokens[:-1]):
+        if token != '/' or tokens[index + 1] != '/' or matches[index].end() != matches[index + 1].start():
+            continue
+        start, stop = matches[index].start(), matches[index + 1].end()
+        if all(BARRED_SEGMENT.fullmatch(operand.strip(' `~\t\r\n'))
+               for operand in (script[:start], script[stop:])):
+            yield start, stop
+
+
+def normalize_parallel_relation(script):
+    """Use the slanted sign for existing parallel relations, preserving operands."""
+    matches = list(TOKEN.finditer(script))
+    spans = parallel_relation_spans(script, matches, [match[0] for match in matches])
+    for start, stop in sorted(spans, reverse=True):
+        script = script[:start] + SLANTED_PARALLEL + script[stop:]
+    return script
+
+
+def parallel_text_edits(paragraph):
+    """Return unambiguous text edits between two explicit overbar segment equations."""
+    items = [item for item in paragraph.iterfind('./{*}run/*')
+             if not item.tag.endswith('}t') or len(item) or (item.text or '').strip()]
+    for before, item, after in zip(items, items[1:], items[2:]):
+        if (item.tag.endswith('}t') and not len(item) and item.text
+                and item.text.strip().lower() in VERTICAL_PARALLEL | {'//'}
+                and all(node.tag.endswith('}equation') and BARRED_SEGMENT.fullmatch(node.findtext('./{*}script', ''))
+                        for node in (before, after))):
+            yield item, item.text.replace(item.text.strip(), SLANTED_PARALLEL, 1)
+
+
+def audit_parallel_text(path):
+    for section, body in hwpx_sections(path):
+        for paragraph in body.iterfind('.//{*}p'):
+            for item, _ in parallel_text_edits(paragraph):
+                yield section, paragraph.get('id', ''), PARALLEL_STYLE_RULE, item.text
+
+
 def equation_issues(script):
     """Yield rule names for each occurrence that requires review."""
     for site in terminal_x_spacings(script):
@@ -637,6 +717,8 @@ def equation_issues(script):
     parentheses = tuple(parenthesis_edits(script, matches=matches))
     yield from parenthesis_issues(script, parentheses)
     yield from composition_spacing_issues(tokens)
+    for _ in parallel_relation_spans(script, matches, tokens):
+        yield PARALLEL_STYLE_RULE
     yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
     for _, _, letter in terminal_by_edits(script, matches, tokens, ends, italic):
         yield f'이탤릭 {letter} 바로 뒤와 닫는 소괄호 앞에 백틱 한 개 필요'
@@ -676,6 +758,7 @@ def audit_equation_style(path):
         for rule in equation_issues(script):
             yield section, object_id, rule, script
     yield from audit_density_case_spacing(path)
+    yield from audit_parallel_text(path)
 
 
 def require_equation_style(path):

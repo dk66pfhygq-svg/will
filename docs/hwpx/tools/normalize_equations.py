@@ -7,7 +7,7 @@ import sys
 
 from equation_parentheses import normalize_parentheses, parenthesis_edits
 from equation_style import (
-    normalize_composition, normalize_logarithms, normalize_segment_scalar_style,
+    normalize_composition, normalize_logarithms, normalize_parallel_relation, normalize_segment_scalar_style,
     normalize_terminal_by_spacing,
 )
 from statistics_spacing import terminal_x_spacings
@@ -23,7 +23,7 @@ def normalize_equation(script):
         for position in sorted(cushions, reverse=True):
             script = script[:position] + ' " " ' + script[position:]
     script = normalize_composition(normalize_logarithms(normalize_parentheses(script)))
-    return normalize_segment_scalar_style(normalize_terminal_by_spacing(script))
+    return normalize_parallel_relation(normalize_segment_scalar_style(normalize_terminal_by_spacing(script)))
 
 
 def main():

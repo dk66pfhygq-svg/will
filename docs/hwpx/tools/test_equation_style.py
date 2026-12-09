@@ -6,8 +6,9 @@ from zipfile import ZipFile
 
 from equation_parentheses import normalize_parentheses
 from equation_style import (
-    audit_density_case_spacing, equation_issues, fix_conditional_probability_spacing,
-    normalize_composition, normalize_logarithms, normalize_terminal_by_spacing, require_equation_style,
+    audit_density_case_spacing, audit_parallel_text, equation_issues, fix_conditional_probability_spacing,
+    normalize_composition, normalize_logarithms, normalize_parallel_relation, normalize_terminal_by_spacing,
+    parallel_text_edits, require_equation_style,
 )
 from normalize_equations import normalize_equation
 
@@ -74,6 +75,55 @@ class EquationStyleTest(unittest.TestCase):
             'LEFT ( f CIRC f RIGHT ) LEFT ( x RIGHT )+rm ln it ` t',
             normalize_equation('(f `` circ `` f)(x)+ln t'),
         )
+
+    def test_parallel_relation_uses_one_slanted_glyph_and_preserves_operands(self):
+        for before, after in (
+                ('j parallel k', 'j ⫽ k'),
+                ('parallel', '⫽'),
+                ('bar {rm AD} PARALLEL bar {rm CB}', 'bar {rm AD} ⫽ bar {rm CB}'),
+                ('j_1∥k_2', 'j_1⫽k_2'),
+                ('rm bar{B_1 C_1} // rm barBC', 'rm bar{B_1 C_1} ⫽ rm barBC'),
+                ('j parallel k, m parallel n', 'j ⫽ k, m ⫽ n')):
+            with self.subTest(before=before):
+                self.assertEqual(after, normalize_parallel_relation(before))
+                self.assertEqual(after, normalize_parallel_relation(after))
+                self.assertEqual(after, normalize_equation(before))
+                self.assert_rule(before, '평행 관계에는')
+                self.assertFalse(any('평행 관계에는' in issue for issue in equation_issues(after)))
+
+    def test_parallel_check_preserves_norms_delimiters_quotes_and_other_slashes(self):
+        for script in ('LEFT ∥ v RIGHT ∥', '∥v∥', 'a∥v∥', 'a∥x+y∥b', 'a || b',
+                       'LEFT | a RIGHT |', 'j // k', 'x/y',
+                       'rm "A parallel B"', 'rm A "∥" B', 'rm bar{AB} "//" rm bar{BC}'):
+            with self.subTest(script=script):
+                self.assertEqual(script, normalize_parallel_relation(script))
+                self.assertFalse(any('평행 관계에는' in issue for issue in equation_issues(script)))
+
+    def test_parallel_text_check_requires_isolated_token_between_segment_equations(self):
+        namespace = '{http://www.hancom.co.kr/hwpml/2011/paragraph}'
+        body = Element('body')
+
+        def paragraph(identity, mark, left='rm bar{B_1 C_1}', right='rm barBC'):
+            row = SubElement(body, namespace + 'p', id=identity)
+            for kind, content in (('equation', left), ('t', mark), ('equation', right)):
+                node = SubElement(SubElement(row, namespace + 'run'), namespace + kind)
+                (SubElement(node, namespace + 'script') if kind == 'equation' else node).text = content
+            return row
+
+        row = paragraph('42', ' // ')
+        self.assertEqual([(node.text, value) for node, value in parallel_text_edits(row)], [(' // ', ' ⫽ ')])
+        self.assertEqual(list(parallel_text_edits(paragraph('43', 'http://example.com'))), [])
+        self.assertEqual(list(parallel_text_edits(paragraph('44', '//', left='n', right='m'))), [])
+        self.assertEqual(list(parallel_text_edits(paragraph('45', '||'))), [])
+        self.assertEqual(list(parallel_text_edits(paragraph('46', '⫽'))), [])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'parallel.hwpx'
+            with ZipFile(path, 'w') as package:
+                package.writestr('Contents/section0.xml', tostring(body))
+            findings = list(audit_parallel_text(path))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0][:2], ('Contents/section0.xml', '42'))
+        self.assertIn('평행 관계에는', findings[0][2])
 
     def test_physical_spaces_between_sets_and_visible_operators(self):
         prefix = 'X=LEFT { 1,`2 RIGHT },'

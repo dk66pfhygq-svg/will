@@ -10,7 +10,7 @@ import re
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
-from equation_style import audit_density_case_spacing, equation_issues
+from equation_style import audit_density_case_spacing, audit_parallel_text, equation_issues
 
 
 PHASE_NAMES = {
@@ -75,6 +75,8 @@ def check_hwpx(path, *, kind="exam", native_proofs=None):
                  for section, object_id, script in scripts for rule in equation_issues(script)]
     equations.extend({"location": f"{section} #{object_id}", "message": rule, "script": script}
                      for section, object_id, rule, script in audit_density_case_spacing(path))
+    equations.extend({"location": f"{section} p#{paragraph_id}", "message": rule, "script": script}
+                     for section, paragraph_id, rule, script in audit_parallel_text(path))
     return {"package": package, "equations": check_result(equations)}
 
 
