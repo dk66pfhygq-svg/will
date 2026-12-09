@@ -31,6 +31,8 @@ PHASE_NAMES = {
     "proof_followup": "증명 발문 배치",
     "source_inventory": "원본 문항대장 대조",
     "choice_values": "원본 선지 값 대조",
+    "solution_answers": "해설 HWPX 문항 번호와 정답 대조",
+    "solution_pdf_answers": "출력 PDF 해설 문항 번호와 정답 대조",
 }
 STATUS_NAMES = {"pass": "표시 사항 없음", "fail": "실패", "review": "검토 필요",
                 "not_run": "미실시", "not_applicable": "해당 없음"}
@@ -49,6 +51,24 @@ PRINT_FINDINGS = {
     "equation_particle_wrapped": "조사가 앞줄 끝 수식에서 떨어져 다음 줄을 시작함",
     "view_body_start_misaligned": "보기의 계속 줄이 항목 본문의 시작선에서 벗어남",
     "view_item_start_misaligned": "보기의 같은 열에서 항목 본문의 첫 시작선이 어긋남",
+    "printed_page_unreadable": "출력 쪽에서 해설을 판독할 수 없음",
+    "printed_reading_regions_unclear": "출력 쪽의 단과 문항 읽기 순서를 확인해야 함",
+    "printed_heading_ambiguous": "출력 문항 번호의 소속을 확정할 수 없음",
+    "printed_heading_unconfirmed": "출력에서 해당 문항 제목을 확인할 수 없음",
+    "printed_heading_unexpected": "대장에 없는 문항이 출력됨",
+    "printed_heading_duplicate": "출력에 같은 문항 제목이 중복됨",
+    "printed_heading_order": "출력 문항 순서가 대장과 다름",
+    "printed_answer_without_heading": "출력 정답에 대응하는 문항 제목을 찾을 수 없음",
+    "printed_answer_unconfirmed": "문항에 대응하는 출력 정답을 확인할 수 없음",
+    "printed_answer_unreadable": "출력 정답의 문자나 기호를 판독할 수 없음",
+    "printed_answer_has_image": "출력 정답에 그림이 있어 확인이 필요함",
+    "printed_answer_has_vector": "출력 정답에 선으로 그린 기호가 있어 확인이 필요함",
+    "printed_answer_has_offset_text": "출력 정답의 첨자·분수 등 글자의 배치를 확인해야 함",
+    "printed_answer_duplicate": "한 문항에 읽을 수 있는 정답이 중복됨",
+    "printed_answer_visibility_unconfirmed": "정답 글자가 실제 출력에 보이는지 확인해야 함",
+    "printed_heading_visibility_unconfirmed": "문항 제목이 실제 출력에 보이는지 확인해야 함",
+    "printed_answer_fragments_detached": "떨어진 출력 문자들을 하나의 정답으로 읽을 수 없음",
+    "printed_answer_mismatch": "출력 정답이 원본 대장과 다름",
 }
 
 
@@ -154,7 +174,7 @@ def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None):
 
 
 def check_print(path, *, kind, first_folio, full_width_pages, expected=None, native_proofs=None,
-                hwpx, ink_probe=None):
+                hwpx, ink_probe=None, solution_questions=None, glyph_map=None):
     try:
         import fitz
     except ImportError as error:
@@ -204,14 +224,17 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
             from source_compare import compare
 
             phases["source_inventory"] = compare(document, expected)
+        if solution_questions is not None:
+            from solution_pdf_answers import compare_pdf_answers
+
+            phases["solution_pdf_answers"] = compare_pdf_answers(
+                document, solution_questions, page_layout=layout["pages"], glyph_map=glyph_map)
     return phases
 
 
 def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, full_width_pages=(),
                   ink_probe=None, figure_geometry=None, figure_provenance=None):
     """Return the coverage and findings for the artifacts explicitly supplied."""
-    if expected is not None and kind != "exam":
-        raise ValueError("원본 문항대장 대조는 문제지에 적용합니다.")
     if ink_probe is not None and pdf is None:
         raise ValueError("수식 끝 획 대조에는 --pdf가 필요합니다.")
     inputs = {"hwpx": file_identity(hwpx)}
@@ -243,12 +266,19 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
             result = check_result([], reviews=[{"message": f"그림 대조 자료를 읽을 수 없음 ({error})"}])
         phases["figure_geometry"] = result
     source = None
+    solution_questions = None
     if expected is not None:
         inputs["expected"] = file_identity(expected)
         source = json.loads(expected.read_text(encoding="utf-8-sig"))
-        if not isinstance(source, dict) or not {"questions", "choice_values"}.intersection(source):
+        if kind == "solution":
+            from solution_answers import audit_solution_answers, load_solution_questions
+
+            solution_questions = load_solution_questions(source)
+            if phases["equations"]["status"] != "not_run":
+                phases["solution_answers"] = audit_solution_answers(hwpx, solution_questions)
+        elif not isinstance(source, dict) or not {"questions", "choice_values"}.intersection(source):
             raise ValueError("원본대장 JSON에 questions 또는 choice_values를 지정합니다.")
-        if "choice_values" in source:
+        elif "choice_values" in source:
             from choice_values import compare_choice_values
 
             try:
@@ -259,12 +289,25 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
                 )
     if pdf is not None:
         inputs["pdf"] = file_identity(pdf)
+        glyph_map = None
+        has_glyph_proof = solution_questions is not None and "pdf_glyphs" in source
+        if has_glyph_proof:
+            from solution_pdf_answers import verified_glyph_map
+
+            glyph_map = verified_glyph_map(source["pdf_glyphs"], inputs["pdf"]["sha256"])
         if ink_probe is not None:
             inputs["ink_probe_hwpx"], inputs["ink_probe_pdf"] = map(file_identity, ink_probe)
         phases.update(check_print(pdf, kind=kind, first_folio=first_folio,
                                   full_width_pages=full_width_pages,
-                                  expected=source if source and "questions" in source else None,
+                                  expected=source if kind == "exam" and source and "questions" in source else None,
+                                  solution_questions=solution_questions, glyph_map=glyph_map,
                                   native_proofs=native_proofs, hwpx=hwpx, ink_probe=ink_probe))
+        if has_glyph_proof and glyph_map is None:
+            result = phases["solution_pdf_answers"]
+            result["reviews"].append({"code": "pdf_glyph_hash_mismatch",
+                                      "message": "다른 PDF의 문자 판독표입니다. 이 출력에서 다시 확인하세요."})
+            if result["status"] == "pass":
+                result["status"] = "review"
     return {"kind": kind, "inputs": inputs, "checks": phases}
 
 
@@ -275,11 +318,15 @@ def report_text(report):
         print(f"{PHASE_NAMES[name]} — {status}" + (f" ({len(findings)}건)" if findings else ""))
         for item in findings:
             location = item.get("location") or (f'{item["page"]}쪽' if "page" in item else "")
-            question = (f'{item.get("section") or ""} {item["question"]}번'.strip()
-                        if item.get("question") is not None else "")
+            number = item.get("question", item.get("number"))
+            question = f'{item.get("section") or ""} {number}번'.strip() if number is not None else ""
             code = item.get("code") or item.get("issue")
             message = item.get("message") or PRINT_FINDINGS.get(code, code) or str(item)
             evidence = item.get("text") or item.get("script") or ""
+            if name in {"solution_answers", "solution_pdf_answers"} and isinstance(item.get("expected"), str):
+                observed = item.get("observed")
+                if observed is not None:
+                    evidence = f'대장 {item["expected"]} / 문서 {observed}'
             print("  " + " · ".join(value for value in (location, question, message, evidence) if value))
 
 
@@ -289,7 +336,8 @@ def main():
     parser.add_argument("--pdf", type=Path, help="PDF exported from the final HWPX in Hancom")
     parser.add_argument("--ink-probe", type=Path, nargs=2, metavar=("HWPX", "PDF"),
                         help="Roomier test equations and their Hancom PDF for checking clipped ink")
-    parser.add_argument("--expected", type=Path, help="Independent question inventory JSON")
+    parser.add_argument("--expected", type=Path,
+                        help="Independent exam inventory or ordered solution question/answer ledger (JSON)")
     parser.add_argument("--figure-provenance", type=Path,
                         help="Complete inventory of embedded figures and their source and redraw records")
     parser.add_argument("--figure-geometry", type=Path,
