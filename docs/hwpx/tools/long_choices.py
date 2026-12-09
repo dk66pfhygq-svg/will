@@ -158,11 +158,14 @@ def stored_paragraph_issues(section, part, para_styles, styles):
 
 
 def declared_prose_groups(section, member):
+    from choice_score import answer_rows, score_slots
     from table_layout import cell_content, cell_rows, rectangular
 
     for table in section.iter(PAR + "tbl"):
         rows = cell_rows(table)
-        if not rectangular(rows):
+        if slots := score_slots(rows):
+            rows = answer_rows(rows, slots)
+        elif not rectangular(rows):
             continue
         prose = prose_choices([[cell_content(cell) for cell in row] for row in rows])
         if prose and all(prose):
@@ -178,6 +181,7 @@ def declared_prose_groups(section, member):
 def printed_prose_issues(document, groups, equations):
     """Align a unique string of five saved choices to the actual printed glyphs."""
     from print_line_flow import owner_for_line, printed_body
+    from score_notation import SCORE
 
     if not groups:
         return []
@@ -190,7 +194,12 @@ def printed_prose_issues(document, groups, equations):
             for line in lines:
                 if line.column != column:
                     continue
-                for char, (x, _) in zip(line.text, line.glyph_spans):
+                # The first choice can share its baseline with a trailing question score.
+                score = SCORE.search(line.text) if "①" in line.text else None
+                score_ink = range(*score.span()) if score and score.end() == len(line.text) else ()
+                for i, (char, (x, _)) in enumerate(zip(line.text, line.glyph_spans)):
+                    if i in score_ink:
+                        continue
                     if char in MARKERS:
                         markers[char].append((line, x))
                     elif char.strip():

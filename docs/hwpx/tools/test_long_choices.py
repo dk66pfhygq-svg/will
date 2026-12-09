@@ -85,7 +85,7 @@ class StoredChoices(unittest.TestCase):
 
 
 class PrintedChoices(unittest.TestCase):
-    def audit(self, *, marker_y=0, continuation_x=0, mismatch=False, repeat=False):
+    def audit(self, *, marker_y=0, continuation_x=0, mismatch=False, repeat=False, score=False):
         doc = fitz.open()
         self.addCleanup(doc.close)
         prose = ["first", "second", "third", "fourthwrapped", "fifth"]
@@ -95,6 +95,8 @@ class PrintedChoices(unittest.TestCase):
                 y = 120 + index * 50
                 page.insert_text((35, y + (marker_y if index == 3 else 0)), marker, fontname="korea", fontsize=11)
                 page.insert_text((50, y), value, fontsize=11)
+                if score and index == 0:
+                    page.insert_text((230, y), "[4점]", fontname="korea", fontsize=11)
                 if index == 3:
                     page.insert_text((50 + continuation_x, y + 19.8), "wrapped", fontsize=11)
         if mismatch:
@@ -106,6 +108,10 @@ class PrintedChoices(unittest.TestCase):
         findings = self.audit(marker_y=9.9, continuation_x=-15)
         self.assertEqual([(v["issue"], v["item"]) for v in findings],
                          [("long_choice_marker_baseline", "④"), ("long_choice_continuation_start", "④")])
+
+    def test_score_after_first_choice_preserves_hanging_line_check(self):
+        findings = self.audit(continuation_x=-15, score=True)
+        self.assertEqual([(v["issue"], v["item"]) for v in findings], [("long_choice_continuation_start", "④")])
 
     def test_mismatched_or_ambiguous_source_is_not_attributed_to_a_choice(self):
         self.assertEqual(self.audit(marker_y=9.9, mismatch=True), [])

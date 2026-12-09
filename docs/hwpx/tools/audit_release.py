@@ -26,6 +26,7 @@ PHASE_NAMES = {
     "equation_ink": "PDF 수식 끝 획",
     "choice_fraction_alignment": "PDF 분수 선지 높이",
     "choice_layout": "PDF 선지 배치",
+    "score_placement": "PDF 발문과 첫 선지 줄의 배점 배치",
     "equation_prose": "PDF 수식과 조사 연결",
     "proof_followup": "증명 발문 배치",
     "source_inventory": "원본 문항대장 대조",
@@ -179,6 +180,11 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
 
             manual = [] if provenance_reviews else audit_manual_wrap(document, hwpx, layout["pages"])
             phases["line_flow"] = check_result(audit_line_flow(document), reviews=manual)
+            if not provenance_reviews:
+                from score_choice_layout import audit_score_choice_layout
+
+                issues, reviews, measured = audit_score_choice_layout(document, layout["pages"])
+                phases["score_placement"] = {**check_result(issues, reviews=reviews), "measurements": measured}
             proof = [item for page in document
                      if (item := review_page(page, native_proofs=native_proofs)) is not None]
             needs_review = [dict(item, message="증명 발문이 상자 아래에 들어가는지 한컴에서 확인")
@@ -186,6 +192,7 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
             phases["proof_followup"] = {**check_result([], reviews=needs_review), "measurements": proof}
         else:
             phases["line_flow"] = {"status": "not_applicable"}
+            phases["score_placement"] = {"status": "not_applicable"}
             phases["proof_followup"] = {"status": "not_applicable"}
             phases["choice_layout"] = {"status": "not_applicable"}
             phases["view_alignment"] = {"status": "not_applicable"}

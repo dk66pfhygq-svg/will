@@ -105,6 +105,26 @@ class SourceComparisonTests(unittest.TestCase):
         self.assertEqual(result["status"], "pass", result["issues"])
         self.assertEqual(result["observed"][0]["score_locations"][0]["region"], 2)
 
+    def test_adjacent_score_belongs_to_the_current_question_in_merged_and_separate_pdf_runs(self):
+        for separate in (False, True):
+            with self.subTest(separate=separate):
+                doc = self.make_document()
+                page = self.add_page(doc)
+                self.question(page, 11, 313, 92, 3)
+                self.question(page, 12, 313, 160)
+                if separate:
+                    page.insert_text((313, 185), "① 첫째", fontname="korea", fontsize=11)
+                    page.insert_text((523, 185), "[4.2점]", fontname="korea", fontsize=11)
+                else:
+                    page.insert_text((313, 185), "① 첫째     [4.2점]", fontname="korea", fontsize=11)
+                page.insert_text((313, 210), "② 둘째", fontname="korea", fontsize=11)
+                self.question(page, 13, 313, 290, 2)
+                expected = [entry(11, 3), entry(12, 4.2, "①②"), entry(13, 2)]
+                result = compare(doc, dict(questions=expected))
+                self.assertEqual(result["status"], "pass", result["issues"])
+                self.assertEqual(result["observed"][1]["scores"], [4.2])
+                self.assertEqual(len(result["observed"][1]["option_locations"]), 2)
+
     def test_sections_can_be_reordered_and_repeat_printed_numbers(self):
         document = self.make_document()
         page = self.add_page(document, section="미적분")

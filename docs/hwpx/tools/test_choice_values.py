@@ -59,6 +59,13 @@ class ChoiceValuesTest(unittest.TestCase):
         swapped = self.compare(question(26, third, ((0, 3), (1, 2), (4,))), target)
         self.assertEqual(('review', 0), (swapped['status'], swapped['checked']))
 
+    def test_question_score_after_first_row_does_not_become_a_choice_value(self):
+        body = question(12, '<equation><script>{5} over {8}</script></equation>', ((0,), (1,), (2,), (3,), (4,)))
+        body = body.replace('</tr>', cell(0, 2, '<t>[4.2점]</t>') + '</tr>', 1)
+        result = self.compare(body, {'question': 12, 'marker': 1, 'value': 1},
+                              {'question': 12, 'marker': 3, 'value': '5/8'})
+        self.assertEqual((result['status'], result['checked']), ('pass', 2))
+
     def test_no_source_values_is_not_applicable(self):
         self.assertEqual('not_applicable', self.compare('')['status'])
 

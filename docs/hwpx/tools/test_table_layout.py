@@ -75,6 +75,51 @@ class TableStructureTest(unittest.TestCase):
         self.assertEqual([code for code, _, _ in self.findings()], ["choice-cell-vertical"])
         self.assertEqual(choice_cells([[[("text", marker + ",②")]] for marker in CHOICES]), set())
 
+    def test_score_slot_preserves_choice_roles_and_rejects_misplaced_score(self):
+        from choice_score import duplicate_stem_scores
+        self.section.remove(self.table)
+        p = ET.SubElement(self.section, PAR + 'p', id='42')
+        run = ET.SubElement(p, PAR + 'run', charPrIDRef='3')
+        ET.SubElement(run, PAR + 't').text = '12.'
+        stem = ET.SubElement(ET.SubElement(p, PAR + 'run'), PAR + 't')
+        stem.text = '옳은 것은?'
+        ET.SubElement(ET.SubElement(self.section, PAR + 'p'), PAR + 'run').append(self.table)
+        character = ET.Element(HEAD + 'charPr', height='1300')
+        ET.SubElement(character, HEAD + 'bold')
+        right = ET.Element(HEAD + 'paraPr')
+        ET.SubElement(right, HEAD + 'align', horizontal='RIGHT')
+        self.styles['2'] = right
+        rows = []
+        for i, marker in enumerate(CHOICES):
+            row = ET.SubElement(self.table, PAR + 'tr')
+            rows.append(row)
+            cell(row, marker)
+            value = cell(row, str(i + 1))
+            if i:
+                ET.SubElement(value, PAR + 'cellSpan', colSpan='2', rowSpan='1')
+        slot = cell(rows[0], '[4.2점]', style='2', alignment='TOP')
+        self.assertEqual(self.findings(), [])
+        self.assertEqual(list(duplicate_stem_scores(self.section, 'body', {'3': character}, {self.table: 1})), [])
+        # The ordinary alignment rule still applies to choices whose content spans two columns.
+        rows[-1][1].find(PAR + 'subList').set('vertAlign', 'TOP')
+        self.assertEqual([code for code, _, _ in self.findings()], ['choice-cell-vertical'])
+        rows[-1][1].find(PAR + 'subList').set('vertAlign', 'CENTER')
+        stem.text += ' [4.2점]'
+        self.assertEqual([code for code, _, _ in duplicate_stem_scores(self.section, 'body', {'3': character}, {self.table: 1})],
+                         ['duplicate-choice-score'])
+        slot.set('name', '문항 배점')
+        rows[0].remove(slot)
+        rows[1].append(slot)
+        self.assertEqual([code for code, _, _ in self.findings()], ['choice-score-cell'])
+        rows[1].remove(slot)
+        rows[0].append(slot)
+        slot.find(f'{PAR}subList/{PAR}p').set('paraPrIDRef', '1')
+        rows[0][1].find(f'.//{PAR}t').text = '1 [4.2점]'
+        self.assertCountEqual([code for code, _, _ in self.findings()], ['choice-score-right', 'choice-score-in-value'])
+        rows[0].remove(slot)
+        rows[0][1].find(f'.//{PAR}t').text = '다섯 가지이다. [4.2점]'
+        self.assertEqual([code for code, _, _ in self.findings()], ['choice-score-in-value'])
+
 
 class TablePrintTest(unittest.TestCase):
     def proof(self, bad=False):

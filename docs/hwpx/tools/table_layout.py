@@ -93,14 +93,27 @@ def para_alignment(paragraph, para_styles, styles):
     return align.get("horizontal") if align is not None else None
 
 
-def stored_table_issues(section, part, para_styles, styles):
+def stored_table_issues(section, part, para_styles, styles, char_styles=None):
+    from choice_score import answer_rows, duplicate_stem_scores, score_slots, slot_issues, trailing_choice_score
     from long_choices import evidence_of_wrap, prose_choices, stored_paragraph_issues, stored_prose_issues
 
     yield from stored_paragraph_issues(section, part, para_styles, styles)
     parents = {child: parent for parent in section.iter() for child in parent}
+    score_tables = {}
     for table in section.iter(f"{PAR}tbl"):
         rows = cell_rows(table)
-        if not rectangular(rows):
+        slots = score_slots(rows)
+        if slots:
+            score_tables[table] = len(slots)
+            yield from slot_issues(rows, slots, f"{part} tbl#{table.get('id', '없음')}", para_styles, styles)
+            rows = answer_rows(rows, slots)
+        else:
+            if trailing_choice_score(rows):
+                yield ("choice-score-in-value", f"{part} tbl#{table.get('id', '없음')}",
+                       "완결된 선지 문장 끝에 붙은 문항 배점은 오른쪽의 별도 셀에 두세요.")
+            if not rectangular(rows):
+                continue
+        if not all(rows):
             continue
         content = [[cell_content(cell) for cell in row] for row in rows]
         choices = choice_cells(content)
@@ -126,6 +139,8 @@ def stored_table_issues(section, part, para_styles, styles):
                     for align in [para_alignment(p, para_styles, styles)]
                 ):
                     yield ("answer-grid-horizontal", place, f"{name}의 표지와 값은 셀의 가로 가운데에 두세요.")
+    if score_tables and char_styles is not None:
+        yield from duplicate_stem_scores(section, part, char_styles, score_tables)
 
 
 def roman_label(text):

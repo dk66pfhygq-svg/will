@@ -34,7 +34,7 @@ class PrintLine:
     glyph_spans: tuple[tuple[float, float], ...]
 
 
-def printed_body(page):
+def printed_body(page, *, geometry=None):
     """Group PDF glyphs on each physical baseline, split by the actual column rule."""
     horizontal, vertical, _ = vector_geometry(page.get_drawings())
     width, height = page.rect.width, page.rect.height
@@ -44,6 +44,11 @@ def printed_body(page):
             if abs(x - width / 2) <= width * 0.04 and y1 - y0 >= height * 0.6
             and any(abs(y1 - end) <= EDGE_TOLERANCE_PT for end in footers)]
     axis, top, bottom = max(axes, key=lambda v: v[2] - v[1], default=(None, 0, max(footers, default=height)))
+
+    if axis is None and geometry and (divider := geometry.get("divider")):
+        axis = divider["position"]
+        top = divider.get("start", top)
+        bottom = divider.get("end", bottom)
 
     columns = {0: [], 1: []}
     questions = {0: [], 1: []}
@@ -159,6 +164,11 @@ def review_page(page):
         if ending and start and SCORE.fullmatch(ending[0] + start[0]):
             issue = "split_score"
         elif SCORE.fullmatch(line.text) and not adjacent_image(line, images, axis, before=True):
+            # A separate score cell can print a fraction of a point above or below ①.
+            if any(other and other.column == line.column and other.text.startswith("①")
+                   and abs(other.baseline - line.baseline) <= 2 and other.bounds.x0 < line.bounds.x0
+                   for other in (prior, following)):
+                continue
             issue = "isolated_score"
         elif CONDITION.search(line.text) and not adjacent_image(line, images, axis, before=False):
             issue = "orphan_condition_opener"
