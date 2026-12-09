@@ -63,6 +63,33 @@ def private_glyphs(page, glyph_map):
     return indexed
 
 
+def separate_answer_label(line):
+    """Recover the missing word boundary of a tab-separated, printed 정답 label.
+
+    Only the label's edges can acquire a separator. A gap inside the answer stays
+    observable through the original glyph boxes and is checked by visible_answer.
+    """
+    breaks = set()
+    for label in re.finditer('정답', line.text):
+        for i in (label.start(), label.end()):
+            if not 0 < i < len(line.text) or line.text[i - 1].isspace() or line.text[i].isspace():
+                continue
+            left, right = line.glyph_spans[i - 1][1], line.glyph_spans[i][0]
+            # Use the same word-space scale as the printed heading alignment check.
+            if right - left >= 0.3 * line.size:
+                breaks.add(i)
+    if not breaks:
+        return line
+    characters, boxes = [], []
+    for i, (char, span) in enumerate(zip(line.text, line.glyph_spans, strict=True)):
+        if i in breaks:
+            characters.append(' ')
+            boxes.append((line.glyph_spans[i - 1][1], span[0]))
+        characters.append(char)
+        boxes.append(span)
+    return replace(line, text=''.join(characters), glyph_spans=tuple(boxes))
+
+
 def physical_rows(lines, private):
     """Rejoin font runs with slight baseline drift in their actual x order."""
     groups = []
@@ -76,7 +103,8 @@ def physical_rows(lines, private):
         groups.append([line])
     for group in groups:
         if len(group) == 1 and not private:
-            yield group[0], group[0].text
+            line = separate_answer_label(group[0])
+            yield line, line.text
             continue
         # A baseline can contain the first and last fragments of a heading,
         # while the number sits between them on a slightly shifted baseline.
@@ -92,7 +120,8 @@ def physical_rows(lines, private):
         chars.sort(key=lambda entry: entry[0])
         text = "".join(c for _, _, c in chars)
         spans = tuple((left, right) for left, right, _ in chars)
-        yield replace(group[0], bounds=bounds, text=text, glyph_spans=spans), text
+        line = separate_answer_label(replace(group[0], bounds=bounds, text=text, glyph_spans=spans))
+        yield line, line.text
 
 
 def page_ink(page, geometry):
