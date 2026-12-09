@@ -94,6 +94,10 @@ def para_alignment(paragraph, para_styles, styles):
 
 
 def stored_table_issues(section, part, para_styles, styles):
+    from long_choices import evidence_of_wrap, prose_choices, stored_paragraph_issues, stored_prose_issues
+
+    yield from stored_paragraph_issues(section, part, para_styles, styles)
+    parents = {child: parent for parent in section.iter() for child in parent}
     for table in section.iter(f"{PAR}tbl"):
         rows = cell_rows(table)
         if not rectangular(rows):
@@ -104,13 +108,17 @@ def stored_table_issues(section, part, para_styles, styles):
         name = "빈칸 선택 답안표" if matrix else "마킹표" if marking_table(content) else ""
         if not choices and not name:
             continue
+        prose = prose_choices(content)
+        long_group = any(evidence_of_wrap(row[-1], text) for row, text in zip(rows, prose))
+        if long_group:
+            yield from stored_prose_issues(table, rows, part, parents, para_styles, styles)
         for r, row in enumerate(rows):
             for c, cell in enumerate(row):
                 if not content[r][c]:
                     continue
                 place = f"{part} tbl#{table.get('id', '없음')} ({r + 1}행 {c + 1}열)"
                 sublist = cell.find(f"{PAR}subList")
-                if (r, c) in choices and sublist.get("vertAlign", "TOP") != "CENTER":
+                if not long_group and (r, c) in choices and sublist.get("vertAlign", "TOP") != "CENTER":
                     yield ("choice-cell-vertical", place,
                            "선택지 번호와 내용 셀의 세로 정렬을 가운데로 설정하세요.")
                 if name and (not matrix or c > 0) and any(
@@ -232,6 +240,7 @@ def probability_grids(section, member):
 def declared_tables(path):
     from zipfile import BadZipFile, ZipFile
 
+    from long_choices import declared_prose_groups
     from package_structure import header_indexes, package_parts, read_xml
 
     try:
@@ -244,10 +253,11 @@ def declared_tables(path):
                 groups, _ = header_indexes(xml[header], header, problems)
                 return ([group for member in sections for group in roman_cases(xml[member], member)],
                         [grid for member in sections for grid in long_marking_grids(xml[member], groups["charProperties"])],
-                        [grid for member in sections for grid in probability_grids(xml[member], member)])
+                        [grid for member in sections for grid in probability_grids(xml[member], member)],
+                        [group for member in sections for group in declared_prose_groups(xml[member], member)])
     except (OSError, BadZipFile, RuntimeError, ValueError):
         pass
-    return [], [], []
+    return [], [], [], []
 
 
 def roman_text_rows(rows, leader, expected):
@@ -448,7 +458,9 @@ def compact_probability_on_page(page, table_id, values, widths, equations):
 
 
 def audit_table_layout(document, path, equations):
-    case_groups, marking, probability = declared_tables(path)
+    from long_choices import printed_prose_issues
+
+    case_groups, marking, probability, prose = declared_tables(path)
     matches = defaultdict(list)
     for eq in equations:
         matches[eq["member"], eq["equation_id"]].append(eq)
@@ -470,4 +482,5 @@ def audit_table_layout(document, path, equations):
             reports = compact_probability_on_page(document[next(iter(pages)) - 1], table_id, values, widths, unique)
             if len(reports) == 1:
                 reviews.extend(reports)
+    issues.extend(printed_prose_issues(document, prose, unique))
     return issues, reviews

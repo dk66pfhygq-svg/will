@@ -8,6 +8,7 @@ from zipfile import BadZipFile
 
 from equation_parentheses import PHANTOM, parenthesis_edits, parenthesis_issues
 from statistics_spacing import DECORATORS, TOKEN, hwpx_equations, hwpx_sections, terminal_x_spacings
+from triangle_notation import TRIANGLE_RULE, audit_triangle_text, symbol_spans
 
 
 TILDE_OR_QUOTE = re.compile(r'"(?:\\.|[^"\\])*"|~+', re.DOTALL)
@@ -717,6 +718,8 @@ def equation_issues(script):
     parentheses = tuple(parenthesis_edits(script, matches=matches))
     yield from parenthesis_issues(script, parentheses)
     yield from composition_spacing_issues(tokens)
+    for _ in symbol_spans(script):
+        yield TRIANGLE_RULE
     for _ in parallel_relation_spans(script, matches, tokens):
         yield PARALLEL_STYLE_RULE
     yield from mean_and_complement_issues(script, matches, tokens, ends, italic)
@@ -759,6 +762,7 @@ def audit_equation_style(path):
             yield section, object_id, rule, script
     yield from audit_density_case_spacing(path)
     yield from audit_parallel_text(path)
+    yield from audit_triangle_text(path)
 
 
 def require_equation_style(path):

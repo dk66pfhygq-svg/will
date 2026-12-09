@@ -11,6 +11,7 @@ from equation_style import (
     parallel_text_edits, require_equation_style,
 )
 from normalize_equations import normalize_equation
+from triangle_notation import normalize_triangle_symbol
 
 
 class EquationStyleTest(unittest.TestCase):
@@ -76,6 +77,28 @@ class EquationStyleTest(unittest.TestCase):
             normalize_equation('(f `` circ `` f)(x)+ln t'),
         )
 
+    def test_geometric_triangle_normalization_preserves_vertex_labels_and_style(self):
+        for before, after in (
+                ('triangle rm ABD', '△ rm ABD'), ('rm  TRIANGLE ABC', 'rm  △ ABC'),
+                ('{( TRIANGLE  rm CBD``의````넓이) it} over {( TRIANGLE  rm CAD``의````넓이) it} ``',
+                 '{( △  rm CBD``의````넓이) it} over {( △  rm CAD``의````넓이) it} ``'),
+                ('▵ {rm A_1 B_{2} C′} CONG Delta rm DEF', '△ {rm A_1 B_{2} C′} CONG △ rm DEF'),
+                ('∆ABC의 넓이', '△ABC의 넓이'), ('"▵" rm ABD', '△ rm ABD')):
+            with self.subTest(before=before):
+                self.assertEqual(after, normalize_triangle_symbol(before))
+                self.assertEqual(after, normalize_triangle_symbol(after))
+                self.assert_rule(before, '세 꼭짓점 앞의 삼각형')
+                self.assertFalse(any('세 꼭짓점 앞의 삼각형' in issue for issue in equation_issues(after)))
+        self.assertEqual('△ rm ABD', normalize_equation('triangle rm ABD'))
+
+    def test_triangle_rule_preserves_delta_and_nonvertex_symbols(self):
+        for script in ('DELTA t', 'Δx', '𝛥x', '∆T', 'Delta rm ABC', '∆ABC + x', 'DELTA=4',
+                       'LAPLACE f', 'A triangle B', '▲12', 'triangle ABCD', 'triangle foo',
+                       'rm "triangle ABC"', '"▵ABC" + DELTA E', '△ rm CDB'):
+            with self.subTest(script=script):
+                self.assertEqual(script, normalize_triangle_symbol(script))
+                self.assertFalse(any('세 꼭짓점 앞의 삼각형' in issue for issue in equation_issues(script)))
+
     def test_parallel_relation_uses_one_slanted_glyph_and_preserves_operands(self):
         for before, after in (
                 ('j parallel k', 'j ⫽ k'),
@@ -131,7 +154,7 @@ class EquationStyleTest(unittest.TestCase):
         for gap in ('~~', '~', ' ', '`', '```'):
             with self.subTest(gap=gap):
                 self.assertEqual(1, len(list(equation_issues(prefix + gap + suffix))))
-        for valid in (prefix + '``' + suffix, 'triangle ABC SIM triangle DEF', '"~"',
+        for valid in (prefix + '``' + suffix, '△ ABC SIM △ DEF', '"~"',
                       'LEFT {a_{n} RIGHT },` LEFT {b_{n} RIGHT }',
                       'X=LEFT {a_{n} RIGHT },``Y=LEFT {b_{n} RIGHT }'):
             with self.subTest(valid=valid):

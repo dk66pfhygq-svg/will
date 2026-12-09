@@ -106,6 +106,26 @@ class PackageStructureTest(unittest.TestCase):
         self.assertEqual(report["equations"]["status"], "fail")
         self.assertEqual(report["equations"]["issues"][0]["location"], "Contents/exam.xml #6")
 
+    def test_geometric_triangle_text_and_split_objects_follow_the_spine(self):
+        source = SECTION.replace('f(x)', 'rm ABD').replace(' 물음에 답하시오.', '문항<hp:lineBreak/>▵ABC와 ▵')
+        self.write_package(section_name="exam.xml", manifest=MANIFEST.replace("section0.xml", "exam.xml"),
+                           section=source)
+        checks = check_hwpx(self.path)
+        issues = [issue for issue in checks['package']['issues'] if issue['code'] == 'triangle-notation']
+        self.assertEqual([issue['location'] for issue in issues], ['Contents/exam.xml p[1] ID=1'])
+        self.assertIn('▵ABC와 ▵', issues[0]['message'])
+        self.write_package(section=source.replace('▵', '△'))
+        self.assertEqual(check_hwpx(self.path)['package']['status'], 'pass')
+
+    def test_split_geometric_delta_observes_controls_and_semantic_context(self):
+        base = SECTION.replace(' 물음에 답하시오.', '삼각형 ').replace('f(x)', 'Delta')
+        source = base.replace('</hp:equation></hp:run>', '</hp:equation><hp:t>ABC</hp:t></hp:run>')
+        self.write_package(section=source)
+        self.assertEqual(self.issues(), {'triangle-notation'})
+        for valid in (source.replace('삼각형', '변화량'), source.replace('>ABC<', '><hp:lineBreak/>ABC<')):
+            self.write_package(section=valid)
+            self.assertEqual(self.issues(), set())
+
     def test_saved_split_rational_prompt_fails_package_audit(self):
         definition = (
             '<hp:run charPrIDRef="0"><hp:t>확률은 </hp:t>'

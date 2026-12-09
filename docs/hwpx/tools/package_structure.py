@@ -16,6 +16,7 @@ from answer_flow import audit_answer_flow, paragraph_content
 from equation_style import group_closings, is_set_definition
 from inline_proof_blanks import audit_inline_proof_blanks
 from statistics_spacing import TOKEN
+from triangle_notation import TRIANGLE_RULE, triangle_text_edits
 
 
 HWPML = "http://www.hancom.co.kr/hwpml/2011/"
@@ -329,6 +330,8 @@ def check_section(section, part, groups, kind, issues):
         texts = [run_text(run) for run in runs]
         place = f"{part} p[{index}] ID={paragraph.get('id', '없음')}"
         check_split_set_definitions(paragraph, place, issues)
+        for node, field, _ in triangle_text_edits(paragraph):
+            issues.append(Issue("triangle-notation", place, f"{TRIANGLE_RULE} · {getattr(node, field)}"))
         if any(text.strip() for text in texts) or any(child.tag in LINE_OBJECTS for run in runs for child in run):
             style = groups["styles"].get(paragraph.get("styleIDRef", "0"))
             implied = style.get("paraPrIDRef", "0") if style is not None else "0"

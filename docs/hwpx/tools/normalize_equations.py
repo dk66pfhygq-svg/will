@@ -11,6 +11,7 @@ from equation_style import (
     normalize_terminal_by_spacing,
 )
 from statistics_spacing import terminal_x_spacings
+from triangle_notation import normalize_triangle_symbol
 
 
 def normalize_equation(script):
@@ -23,7 +24,8 @@ def normalize_equation(script):
         for position in sorted(cushions, reverse=True):
             script = script[:position] + ' " " ' + script[position:]
     script = normalize_composition(normalize_logarithms(normalize_parentheses(script)))
-    return normalize_parallel_relation(normalize_segment_scalar_style(normalize_terminal_by_spacing(script)))
+    script = normalize_segment_scalar_style(normalize_terminal_by_spacing(script))
+    return normalize_triangle_symbol(normalize_parallel_relation(script))
 
 
 def main():
