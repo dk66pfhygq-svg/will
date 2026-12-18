@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from audit_release import check_hwpx
+from audit_release import audit_release, check_hwpx, require_hwpx
 from package_structure import validate_package
 
 
@@ -105,6 +105,24 @@ class PackageStructureTest(unittest.TestCase):
         self.assertEqual(report["package"]["status"], "pass")
         self.assertEqual(report["equations"]["status"], "fail")
         self.assertEqual(report["equations"]["issues"][0]["location"], "Contents/exam.xml #6")
+
+    def test_equation_boundary_checks_run_on_saved_exam_and_solution_without_pdf(self):
+        for kind, unsafe, fixed, code in (
+            ('exam', 'ne^{2}', 'n"e" ^{2}', 'exponent-command'),
+            ('solution', 'a&lt;-3', 'a"&lt;"-3', 'negative-bound'),
+        ):
+            with self.subTest(kind=kind):
+                self.write_package(section=SECTION.replace('f(x)', unsafe))
+                check = audit_release(self.path, kind=kind)['checks']['equations']
+                self.assertEqual(check['status'], 'fail')
+                issue, = check['issues']
+                self.assertEqual(issue['code'], code)
+                self.assertEqual(issue['location'], 'Contents/section0.xml #6')
+                self.assertEqual(issue['script'], unsafe.replace('&lt;', '<'))
+                with self.assertRaisesRegex(ValueError, '스크립트 문자'):
+                    require_hwpx(self.path, kind=kind)
+                self.write_package(section=SECTION.replace('f(x)', fixed))
+                self.assertEqual(check_hwpx(self.path, kind=kind)['equations']['status'], 'pass')
 
     def test_geometric_triangle_text_and_split_objects_follow_the_spine(self):
         source = SECTION.replace('f(x)', 'rm ABD').replace(' 물음에 답하시오.', '문항<hp:lineBreak/>▵ABC와 ▵')
