@@ -316,11 +316,29 @@ def body_paragraphs(element):
         yield from body_paragraphs(child)
 
 
+def check_drawing_text(section, part, char_styles, issues):
+    """Inspect text highlighting in drawing objects, leaving shape and cell fills intact."""
+    for shape in section.iter():
+        layer = shape.find(f"{PAR}drawText")
+        if layer is None:
+            continue
+        for run in layer.iter(f"{PAR}run"):
+            style = char_styles.get(run.get("charPrIDRef"))
+            shade = style.get("shadeColor", "none").lower() if style is not None else "none"
+            text = run_text(run).strip()
+            if ((text and shade not in {"", "none", "transparent"})
+                    or run.find(f"{PAR}t/{PAR}markpenBegin") is not None):
+                issues.append(Issue("figure-label-shading", location(part, shape),
+                                    f"그림 표기의 글자 음영·형광펜을 제거하세요. {text[:40]}"))
+                break
+
+
 def check_section(section, part, groups, kind, issues):
     from table_layout import stored_table_issues
 
     char_styles = groups["charProperties"]
     para_styles = groups["paraProperties"]
+    check_drawing_text(section, part, char_styles, issues)
     if kind == "exam":
         issues.extend(Issue(*finding) for finding in stored_table_issues(section, part, para_styles, groups["styles"], char_styles))
     for node in section.iter(f"{PAR}equation"):
