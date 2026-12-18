@@ -212,6 +212,53 @@ class PackageStructureTest(unittest.TestCase):
         self.write_package(image=PNG[:16] + b"\0" * 8 + PNG[24:])
         self.assertEqual(self.issues(), {"image-dimensions"})
 
+    def test_drawing_text_shade_and_highlight_preserve_shape_fills(self):
+        shape = ('<hp:rect id="31"><hc:fillBrush><hc:winBrush faceColor="#C6C6C6"/></hc:fillBrush>'
+                 '<hp:drawText><hp:subList><hp:p><hp:run charPrIDRef="0"><hp:t>13 cm</hp:t>'
+                 '</hp:run></hp:p></hp:subList></hp:drawText></hp:rect>')
+        section = SECTION.replace('</hp:pic>', '</hp:pic>' + shape)
+        header = HEADER.replace('id="0" height="1100"', 'id="0" height="1100" shadeColor="none"')
+        self.write_package(header=header, section=section)
+        self.assertEqual(self.issues(), set())
+        marked = section.replace('13 cm', '<hp:markpenBegin color="#FFFFFF"/>13 cm<hp:markpenEnd/>')
+        for kind in ("exam", "solution"):
+            for h, part in ((header.replace('shadeColor="none"', 'shadeColor="#FFFFFF"'), section),
+                            (header, marked)):
+                self.write_package(header=h, section=part)
+                issues = validate_package(self.path, kind=kind)
+                self.assertEqual([i.code for i in issues], ["figure-label-shading"])
+                self.assertIn("rect#31", issues[0].location)
+
+    def test_figure_review_blocks_builders_in_both_kinds_without_ledger_or_pdf(self):
+        from test_figure_labels import png_with_label
+
+        section = SECTION.replace("f(x)", "f LEFT ( x RIGHT )").replace(
+            '</hp:pic>', '</hp:pic><hp:pic id="11"><hc:img binaryItemIDRef="photo"/></hp:pic>')
+        for kind in ("exam", "solution"):
+            self.write_package(section=section, image=png_with_label("white"))
+            result = audit_release(self.path, kind=kind)["checks"]["figure_labels"]
+            self.assertEqual(result["status"], "review")
+            self.assertEqual(result["coverage"], {"embedded_assets": 1, "checked_assets": 1})
+            finding, = result["reviews"]
+            self.assertEqual(finding["code"], "figure-label-background")
+            self.assertIn("pic#8", finding["location"])
+            self.assertEqual(finding["raster"], "BinData/example.png")
+            self.assertEqual(finding["bbox_px"], [55, 42, 123, 64])
+            with self.assertRaisesRegex(ValueError, "그림 표기 배경"):
+                require_hwpx(self.path, kind=kind)
+            self.write_package(section=section, image=png_with_label(None))
+            self.assertEqual(check_hwpx(self.path, kind=kind)["figure_labels"]["status"], "pass")
+            require_hwpx(self.path, kind=kind)
+
+    def test_unreferenced_and_unreadable_figures_are_distinct(self):
+        self.write_package(image=PNG[:24])
+        result = check_hwpx(self.path)["figure_labels"]
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(result["reviews"][0]["code"], "figure-label-unreadable")
+        self.assertEqual(result["coverage"]["checked_assets"], 0)
+        self.write_package(section=SECTION.replace('<hc:img binaryItemIDRef="photo"/>', ''), image=PNG[:24])
+        self.assertEqual(check_hwpx(self.path)["figure_labels"]["status"], "not_applicable")
+
     def test_equation_page_number_and_tiny_anchor(self):
         section = SECTION.replace('baseUnit="1100"', 'baseUnit="1050"').replace(
             "<hp:script>f(x)</hp:script>", "<hp:script/>",

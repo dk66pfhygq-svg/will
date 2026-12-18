@@ -22,6 +22,7 @@ PHASE_NAMES = {
     "view_alignment": "PDF 보기 항목 시작선",
     "table_layout": "PDF 증명 상자와 표 배치",
     "figure_provenance": "내장 그림 출처와 재작도",
+    "figure_labels": "그림 표기 배경",
     "figure_geometry": "내장 그래프와 도형의 기하",
     "equation_ink": "PDF 수식 끝 획",
     "choice_fraction_alignment": "PDF 분수 선지 높이",
@@ -105,6 +106,7 @@ def file_identity(path):
 
 
 def check_hwpx(path, *, kind="exam", native_proofs=None):
+    from figure_label_background import audit_figure_labels
     from package_structure import audit_package
 
     issues, scripts = audit_package(path, kind=kind, native_proofs=native_proofs)
@@ -117,15 +119,24 @@ def check_hwpx(path, *, kind="exam", native_proofs=None):
                      for section, object_id, rule, script in audit_density_case_spacing(path))
     equations.extend({"location": f"{section} p#{paragraph_id}", "message": rule, "script": script}
                      for section, paragraph_id, rule, script in audit_parallel_text(path))
-    return {"package": package, "equations": check_result(equations)}
+    try:
+        errors, reviews, coverage = audit_figure_labels(path)
+        labels = check_result(errors, reviews=reviews)
+        if labels["status"] == "pass" and not coverage["embedded_assets"]:
+            labels["status"] = "not_applicable"
+        labels["coverage"] = coverage
+    except (OSError, RuntimeError, ValueError, KeyError, ParseError, BadZipFile) as error:
+        labels = check_result([{"location": "HWPX", "code": "figure-label-unreadable",
+                                "message": f"그림 표기 배경을 검사할 수 없음 ({error})"}])
+    return {"package": package, "equations": check_result(equations), "figure_labels": labels}
 
 
 def require_hwpx(path, *, kind="exam"):
-    """Require the same structural and equation checks in builders before release."""
+    """Require structural, equation and figure checks in builders before release."""
     phases = check_hwpx(path, kind=kind)
     messages = []
     for name, result in phases.items():
-        for item in result.get("issues", []):
+        for item in result.get("issues", []) + result.get("reviews", []):
             messages.append(f'{PHASE_NAMES[name]} · {item["location"]} · {item["message"]}')
     if messages:
         raise ValueError(f"HWPX 자동 검사 오류 {len(messages)}곳\n" + "\n".join(messages))
