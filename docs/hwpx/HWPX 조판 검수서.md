@@ -1,6 +1,6 @@
 # HWPX 조판 검수서
 
-**적용 버전 HWPX-1.1.24**
+**적용 버전 HWPX-1.1.25**
 
 1. [HWPX 조판 원칙서](HWPX_TYPESETTING_STANDARD.md)를 읽고 문제지·해설지를 조판한다.
 2. 완성된 HWPX를 한컴에서 열고 아래 항목으로 검수한다. 최초 제작본은 전체 쪽을 보고, 수정판은 수정한 쪽과 앞뒤 쪽 및 공통 서식의 영향 범위를 확인한다.
@@ -158,6 +158,57 @@ PDF를 출력하기 전에도 `--pdf 한컴출력.pdf`를 생략하고 실행할
 - [ ] 자동 쪽 번호는 연속되며 홀수는 오른쪽 아래, 짝수는 왼쪽 아래에 보인다. 표시된 마지막 번호와 실제 전체 쪽수를 각각 확인한다.
 
 ## 7. 한컴 출력과 재열기 확인
+
+### 웹한글 실행 환경 확인
+
+연결된 편집기나 브라우저 조작 도구의 유무와 셸에서의 실행 가능 여부를 따로 확인한다. 작업 환경에서 허용되면 저장소 루트에서 아래 순서로 실행한다. 규칙과 도구는 같은 커밋을 사용한다. [웹한글 검수 도구](tools/webhwp_check.py)는 한컴 SDK를 불러와 로컬 사본을 검사한다.
+
+```sh
+python --version
+python -c "import fitz, playwright.sync_api, shutil; print(shutil.which('chromium') or shutil.which('chromium-browser') or 'Playwright Chromium')"
+python docs/hwpx/tools/webhwp_check.py --probe
+```
+
+Python 3.11 이상, Python용 Playwright 1.48 이상, Chromium, PyMuPDF가 필요하다. 없는 구성 요소는 설치가 허용된 환경에서 준비한다. 예를 들어 `python -m pip install "playwright>=1.48" PyMuPDF`를 사용한다. Chromium이 설치돼 있으면 그대로 쓰고, 별도 경로는 `--chromium 실행파일경로`로 지정한다. 사용 가능한 Chromium이 없으면 `python -m playwright install chromium`으로 준비할 수 있다.
+
+1. 새 격리 세션의 Chromium을 화면 없이 실행해 [웹한글 SDK 데모](https://livedemo-hwp.sdk.hancom.com/)를 연다. `--probe`는 문서를 전달하지 않는다. 실제 파일 검사에도 같은 준비 절차가 포함된다.
+2. 페이지가 열린 뒤 `#hwpctrl_frame`의 `hwpInitialized`와 `sdkInitialized`, `HwpCtrlApp.hwpCtrlImpl`, 열기·저장 기능이 준비될 때까지 기다린다. 도구의 초기화 대기 한도는 기본 480초다. 필요하면 `--timeout 초`로 조정한다.
+3. `context.set_offline(True)`로 연결을 끊고 네트워크 요청을 차단한다. `navigator.onLine`이 거짓인지 확인한다. 실제 파일을 다룰 때는 이 상태에서만 `input#open`으로 사본을 열고 현재 문서 경로가 새 HWPX로 바뀌는지 확인한다. 원문 파일을 데모 서버에 올리거나 문서가 열린 세션을 다시 온라인으로 전환하지 않는다.
+4. `probe_ready`는 준비 단계의 성공을 뜻한다. 실제 검사에서는 파일별로 새 결과 폴더를 사용한다. 아래의 파일명과 대장 경로는 작업에 맞춰 바꾼다.
+
+### 문제지와 해설지 실행 예시
+
+```sh
+python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지
+python docs/hwpx/tools/webhwp_check.py 해설지.hwpx --out 검수/해설지
+python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지/original.pdf --expected 문항대장.json --json
+python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --pdf 검수/해설지/original.pdf --expected 정답대장.json --json
+```
+
+자동으로 고른 구절이 본문이나 표 셀을 대표하는지 확인한다. 필요한 경우 실제 파일에 있는 문자열을 `--body`와 `--cell`로 지정한다. 학산여중 1학년 문제지 예시에서는 `--body "모두 만족시키는 도형은" --cell "오각기둥"`을 쓸 수 있다. 다른 시험지에서는 그 시험지의 구절을 쓴다. 그림 출처·기하 대장과 수식 끝 획 검사는 위 자동 검사 범위에 따라 해당 옵션을 추가한다.
+
+수식 이미지가 경계에 닿으면 원문 수식을 유지하고 개체의 여유 폭·높이만 늘린 검수용 HWPX를 준비한다. 웹한글 실행 도구에는 사본 한 개를 넘긴다. 통합 검사에는 그 사본과 같은 세션에서 출력한 `ink-probe.pdf`를 함께 넘긴다.
+
+```sh
+python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지2 --ink-probe 수식여유.hwpx
+python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지2/original.pdf --expected 문항대장.json --ink-probe 수식여유.hwpx 검수/문제지2/ink-probe.pdf --json
+```
+
+### 실행 결과와 직접 대조할 항목
+
+| 증거 | 대조 방법 |
+| --- | --- |
+| `screens/page-*.png` | 편집기의 쪽 표시를 확인하며 이동해 캡처한 화면이다. 전 쪽에서 문항 순서와 표시를 확인한다. 가려진 영역이나 확대가 필요한 수식·표·도형은 편집기에서 추가로 확인한다. |
+| `original.pdf` | 편집 전 사본에서 웹한글의 `saveFile`로 직접 저장한 PDF다. 브라우저 인쇄와 보조 렌더는 별도로 기록한다. 원본과 이 PDF를 문항별로 대조하고 해당 HWPX와 짝지어 통합 검사를 실행한다. |
+| `resaved.hwpx`, `reopened.pdf` | 변경 없이 따로 저장해 다시 연 결과다. 두 출력의 쪽수와 쪽별 크기·렌더 픽셀을 비교한다. 차이가 나면 해당 쪽의 수식·표·그림·단 경계를 확인한다. |
+| `edited.hwpx`, `edited.png`, `edited.pdf` | 별도 사본에서 본문·표 셀·수식을 수정한 뒤 저장하고 다시 연 결과다. 본문과 셀의 시험 문구, 재열기한 수식의 내용과 표시, 주변 배치를 확인한다. 납품 폴더에는 올리지 않는다. |
+| `evidence.json` | 실행 단계, 웹한글·Chromium·Playwright 버전, 최종본과 증거 파일의 SHA-256, 쪽수, 편집 시험 결과를 확인한다. 입력 파일의 해시가 바뀌면 새 파일로 다시 검사한다. |
+
+`evidence_ready`는 증거 수집이 끝났다는 뜻이다. 도구는 `native_hancom_verified`를 자동으로 참으로 설정하지 않는다. 원칙서 제12절에 따라 화면·출력·재열기 결과를 직접 대조한 범위를 검수 기록에 남긴다. Windows 한글 확인 여부는 따로 적는다.
+
+실행이 막히면 셸 권한, 의존성, Chromium 기동, SDK 접속·초기화, 오프라인 전환, 파일 열기, 출력, 편집·재열기 중 어디에서 막혔는지 오류와 함께 기록한다. 허용된 범위에서 원인을 바로잡아 재시도하고, SDK의 화면 구성이나 기능이 바뀌었으면 해당 단계의 실행 조건을 다시 확인한다. 실행 중 오류는 `실패`, 시도하지 못한 단계는 `미실시`, 원본에 없는 개체는 사유와 함께 `해당 없음`으로 구분한다. 가능한 제작과 독립 검사를 마치고 남은 확인 사항을 알린다.
+
+### 최종 확인 목록
 
 - [ ] 한컴 화면에서 문제가 있었던 수식 끝·표 모서리·그림 라벨을 확대한다. 테두리 표시가 애매하면 100%·125%·150%에서 확인한다.
 - [ ] 최종 HWPX에서 PDF를 직접 출력해 화면과 다시 대조한다. 전체 쪽수, 오른쪽·아래 테두리, 쪽 번호, 수식 잘림, 선지의 위치를 확인한다.
