@@ -6,6 +6,7 @@ import re
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+from equation_boundaries import boundaries
 from equation_parentheses import PHANTOM, parenthesis_edits, parenthesis_issues
 from statistics_spacing import DECORATORS, TOKEN, hwpx_equations, hwpx_sections, terminal_x_spacings
 from triangle_notation import TRIANGLE_RULE, audit_triangle_text, symbol_spans
@@ -704,6 +705,21 @@ def audit_parallel_text(path):
 
 def equation_issues(script):
     """Yield rule names for each occurrence that requires review."""
+    for finding in equation_findings(script):
+        yield finding['message']
+
+
+def equation_findings(script):
+    """Check the stored script as-is, with offsets for ambiguous input tokens."""
+    matches = list(TOKEN.finditer(script))
+    for site in boundaries(matches):
+        yield {'code': site.code, 'position': site.start + 1,
+               'message': f'{site.message} · 스크립트 문자 {site.start + 1}'}
+    for rule in style_issues(script, matches):
+        yield {'message': rule}
+
+
+def style_issues(script, matches):
     for site in terminal_x_spacings(script):
         if not site.conforms:
             yield '확률·통계 X 닫는 괄호 앞에 백틱 한 개 필요'
@@ -711,7 +727,6 @@ def equation_issues(script):
         if match[0].startswith('~'):
             yield '수식 공백에는 물결표 대신 백틱 사용'
 
-    matches = list(TOKEN.finditer(script))
     tokens = [match[0] for match in matches]
     ends = group_closings(tokens)
     italic = list(italic_tokens(tokens))

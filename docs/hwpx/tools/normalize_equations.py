@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 
+from equation_boundaries import normalize_boundaries
 from equation_parentheses import normalize_parentheses, parenthesis_edits
 from equation_style import (
     normalize_composition, normalize_logarithms, normalize_parallel_relation, normalize_segment_scalar_style,
@@ -16,6 +17,7 @@ from triangle_notation import normalize_triangle_symbol
 
 def normalize_equation(script):
     """Apply the typographic conventions before measuring the equation."""
+    script = normalize_boundaries(script)
     new_closings = {pair.closing for pair in parenthesis_edits(script)}
     if new_closings:
         # Retain the existing backtick and the visible clearance at a plain X.
