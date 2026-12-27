@@ -147,22 +147,47 @@ def hancom_export(metadata):
                for field in ("creator", "producer"))
 
 
-def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None):
+def prior_probe_widths(width_probes, current_keys):
+    """Use historical prints for sizing only. Never compare pixels across sessions."""
+    import fitz
+
+    from equation_print import map_printed_equations, probe_key, probe_widths
+
+    widest = {}
+    for hwpx, pdf in width_probes:
+        with fitz.open(pdf) as doc:
+            if not doc.is_pdf or doc.needs_pass or not len(doc) or not hancom_export(doc.metadata):
+                raise ValueError("폭 측정에는 한컴에서 출력한 검수용 PDF가 필요합니다.")
+            equations, stats = map_printed_equations(doc, hwpx)
+            if not equations or stats["total_equations"] != len(equations):
+                raise ValueError("폭 측정본의 편집 수식과 출력 이미지를 모두 대응할 수 없습니다.")
+            if current_keys and not any(probe_key(eq) in current_keys for eq in equations):
+                raise ValueError(f"이전 측정본 {hwpx}에 최종본과 식·서식이 일치하는 수식이 없습니다.")
+            for key, width in probe_widths(doc, equations).items():
+                widest[key] = max(widest.get(key, 0), width)
+    return widest
+
+
+def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None, width_probes=()):
     import fitz
 
     from choice_fraction_alignment import audit_choice_fraction_alignment
-    from equation_print import audit_ink, map_printed_equations
+    from equation_print import audit_ink, map_printed_equations, probe_key
     from print_equation_prose import audit_equation_prose, audit_wrapped_particles
 
-    equations, coverage = map_printed_equations(document, hwpx)
+    equations, coverage = map_printed_equations(document, hwpx, solution=exam_pages is None)
     mapping_reviews = []
     if coverage["unmapped_pages"] or coverage["planned_pages"] != coverage["printed_pages"]:
         pages = ", ".join(map(str, coverage["unmapped_pages"]))
         location = f"{pages}쪽" if pages else "전체"
         mapping_reviews.append({"location": location, "message": "편집 수식과 출력 이미지를 모두 대응할 수 없음"})
-    ink_coverage = {"coverage": coverage}
+    measurements = []
+    ink_coverage = {"coverage": coverage, "measurements": measurements}
     if ink_probe is None:
-        ink_issues, ink_reviews = audit_ink(document, equations)
+        ink_issues, ink_reviews = audit_ink(document, equations, measurements=measurements)
+        if equations:
+            ink_reviews.append({"issue": "equation_ink_probe_required",
+                                "message": "끝 기호 전체의 누락을 확인하려면 같은 세션의 --ink-probe HWPX PDF를 지정하세요."})
     else:
         probe_hwpx, probe_pdf = ink_probe
         with fitz.open(probe_pdf) as reference:
@@ -171,11 +196,17 @@ def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None):
                 raise ValueError("끝 획 대조에는 한컴에서 출력한 검수용 PDF가 필요합니다.")
             probe_equations, probe_coverage = map_printed_equations(reference, probe_hwpx)
             ink_coverage["probe_coverage"] = probe_coverage
-            ink_issues, ink_reviews = audit_ink(document, equations, probe_document=reference,
-                                               probe_equations=probe_equations)
+            ink_issues, ink_reviews = audit_ink(
+                document, equations, probe_document=reference, probe_equations=probe_equations,
+                prior_widths=prior_probe_widths(width_probes, {probe_key(eq) for eq in equations}),
+                measurements=measurements)
         if (not probe_equations or probe_coverage["unmapped_pages"]
                 or probe_coverage["planned_pages"] != probe_coverage["printed_pages"]):
             ink_reviews.append({"message": "검수 사본의 편집 수식과 출력 이미지를 모두 대응할 수 없음"})
+    compared = sum(m["compared"] for m in measurements) if ink_probe else 0
+    ink_coverage["compared_equations"] = compared
+    if ink_probe and compared < len(equations) and not (ink_issues or ink_reviews):
+        ink_reviews.append({"issue": "equation_ink_incomplete", "message": "여유본으로 대조하지 못한 수식이 있습니다."})
     alignment_issues = audit_choice_fraction_alignment(document, equations)
     prose_reviews = audit_equation_prose(document, equations)
     phases = {
@@ -204,7 +235,7 @@ def equation_print_results(document, hwpx, ink_probe, *, exam_pages=None):
 
 
 def check_print(path, *, kind, first_folio, full_width_pages, expected=None, native_proofs=None,
-                hwpx, ink_probe=None, solution_questions=None, glyph_map=None):
+                hwpx, ink_probe=None, width_probes=(), solution_questions=None, glyph_map=None):
     try:
         import fitz
     except ImportError as error:
@@ -257,7 +288,7 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
             phases["view_alignment"] = {"status": "not_applicable"}
             phases["table_layout"] = {"status": "not_applicable"}
         if not provenance_reviews:
-            phases.update(equation_print_results(document, hwpx, ink_probe,
+            phases.update(equation_print_results(document, hwpx, ink_probe, width_probes=width_probes,
                                                  exam_pages=layout["pages"] if kind == "exam" else None))
         if expected is not None:
             from source_compare import compare
@@ -272,10 +303,12 @@ def check_print(path, *, kind, first_folio, full_width_pages, expected=None, nat
 
 
 def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, full_width_pages=(),
-                  ink_probe=None, figure_geometry=None, figure_provenance=None):
+                  ink_probe=None, width_probes=(), figure_geometry=None, figure_provenance=None):
     """Return the coverage and findings for the artifacts explicitly supplied."""
     if ink_probe is not None and pdf is None:
         raise ValueError("수식 끝 획 대조에는 --pdf가 필요합니다.")
+    if width_probes and not ink_probe:
+        raise ValueError("이전 세션의 폭을 반영하려면 최종 세션의 --ink-probe가 필요합니다.")
     inputs = {"hwpx": file_identity(hwpx)}
     native_proofs = {} if pdf is not None and kind == "exam" else None
     phases = check_hwpx(hwpx, kind=kind, native_proofs=native_proofs)
@@ -336,11 +369,14 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
             glyph_map = verified_glyph_map(source["pdf_glyphs"], inputs["pdf"]["sha256"])
         if ink_probe is not None:
             inputs["ink_probe_hwpx"], inputs["ink_probe_pdf"] = map(file_identity, ink_probe)
+        if width_probes:
+            inputs["width_probes"] = [{"hwpx": file_identity(h), "pdf": file_identity(p)} for h, p in width_probes]
         phases.update(check_print(pdf, kind=kind, first_folio=first_folio,
                                   full_width_pages=full_width_pages,
                                   expected=source if kind == "exam" and source and "questions" in source else None,
                                   solution_questions=solution_questions, glyph_map=glyph_map,
-                                  native_proofs=native_proofs, hwpx=hwpx, ink_probe=ink_probe))
+                                  native_proofs=native_proofs, hwpx=hwpx, ink_probe=ink_probe,
+                                  width_probes=width_probes))
         if has_glyph_proof and glyph_map is None:
             result = phases["solution_pdf_answers"]
             result["reviews"].append({"code": "pdf_glyph_hash_mismatch",
@@ -355,12 +391,18 @@ def report_text(report):
         status = STATUS_NAMES[result["status"]]
         findings = result.get("issues", []) + result.get("reviews", [])
         print(f"{PHASE_NAMES[name]} — {status}" + (f" ({len(findings)}건)" if findings else ""))
+        if name == "equation_ink" and "compared_equations" in result:
+            print(f'  여유본 대조 {result["compared_equations"]}/{result["coverage"]["total_equations"]}개')
         for item in findings:
             location = item.get("location") or (f'{item["page"]}쪽' if "page" in item else "")
+            if item.get("equation_id"):
+                location += f' 수식 #{item["equation_id"]}'
             number = item.get("question", item.get("number"))
             question = f'{item.get("section") or ""} {number}번'.strip() if number is not None else ""
             code = item.get("code") or item.get("issue")
             message = item.get("message") or PRINT_FINDINGS.get(code, code) or str(item)
+            if "recommended_width_hwp" in item:
+                message += f' 현재 폭 {item["width_hwp"]}, 권장 폭 {item["recommended_width_hwp"]} 한글 단위'
             evidence = item.get("text") or item.get("script") or ""
             if name in {"solution_answers", "solution_pdf_answers"} and isinstance(item.get("expected"), str):
                 observed = item.get("observed")
@@ -375,6 +417,8 @@ def main():
     parser.add_argument("--pdf", type=Path, help="PDF exported from the final HWPX in Hancom")
     parser.add_argument("--ink-probe", type=Path, nargs=2, metavar=("HWPX", "PDF"),
                         help="Roomier test equations and their Hancom PDF for checking clipped ink")
+    parser.add_argument("--width-probe", type=Path, action="append", default=[], nargs=2, metavar=("HWPX", "PDF"),
+                        help="Earlier roomy measurement pair for maximum ink widths only (repeatable)")
     parser.add_argument("--expected", type=Path,
                         help="Independent exam inventory or ordered solution question/answer ledger (JSON)")
     parser.add_argument("--figure-provenance", type=Path,
@@ -394,7 +438,8 @@ def main():
     try:
         result = audit_release(args.hwpx, pdf=args.pdf, expected=args.expected, kind=args.kind,
                                first_folio=args.first_folio, full_width_pages=args.full_width_page,
-                               ink_probe=args.ink_probe, figure_geometry=args.figure_geometry,
+                               ink_probe=args.ink_probe, width_probes=args.width_probe,
+                               figure_geometry=args.figure_geometry,
                                figure_provenance=args.figure_provenance)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))

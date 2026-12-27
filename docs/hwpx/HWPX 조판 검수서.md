@@ -1,6 +1,6 @@
 # HWPX 조판 검수서
 
-**적용 버전 HWPX-1.1.25**
+**적용 버전 HWPX-1.1.26**
 
 1. [HWPX 조판 원칙서](HWPX_TYPESETTING_STANDARD.md)를 읽고 문제지·해설지를 조판한다.
 2. 완성된 HWPX를 한컴에서 열고 아래 항목으로 검수한다. 최초 제작본은 전체 쪽을 보고, 수정판은 수정한 쪽과 앞뒤 쪽 및 공통 서식의 영향 범위를 확인한다.
@@ -8,7 +8,7 @@
 
 ## 자동 검사 범위
 
-문제지는 `python docs/hwpx/tools/audit_release.py 최종.hwpx --pdf 한컴출력.pdf --expected 원본대장.json --json`으로 검사한다. PDF가 준비되기 전에는 HWPX 경로만 넘겨 구조와 수식, 그림 속 글자 배경을 검사한다. PDF 검사에는 PyMuPDF가 필요하다. 원본 문항대장은 원본과 작업 명세에서 기대값을 확정할 수 있을 때 넘긴다. JSON 결과에는 사용한 파일의 SHA-256과 검사별 상태가 기록된다. 종료 코드 1은 오류 또는 검토 대상이 있음을 나타낸다. 빠진 입력에 해당하는 검사는 `미실시`로 표시한다. [통합 자동 검사](tools/audit_release.py)
+문제지는 `python docs/hwpx/tools/audit_release.py 최종.hwpx --pdf 한컴출력.pdf --ink-probe 측정본.hwpx 측정본.pdf --expected 원본대장.json --json`으로 검사한다. PDF가 준비되기 전에는 HWPX 경로만 넘겨 구조와 수식, 그림 속 글자 배경을 검사한다. PDF 검사에는 PyMuPDF가 필요하다. 원본 문항대장은 원본과 작업 명세에서 기대값을 확정할 수 있을 때 넘긴다. JSON 결과에는 사용한 파일의 SHA-256과 검사별 상태가 기록된다. 종료 코드 1은 오류 또는 검토 대상이 있음을 나타낸다. 한컴 출력 PDF가 없으면 출력 검사는 `미실시`다. 한컴 출력에서 편집 수식을 확인했고 비교할 측정본이 없으면 수식 끝 획은 `검토 필요`다. [통합 자동 검사](tools/audit_release.py)
 
 문제지와 해설지는 PDF나 그림 대장 없이도 다음 두 검사를 실행한다.
 
@@ -35,10 +35,10 @@
 ```
 
 ```sh
-python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --expected 정답대장.json --pdf 한컴출력.pdf --json
+python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --expected 정답대장.json --pdf 한컴출력.pdf --ink-probe 측정본.hwpx 측정본.pdf --json
 ```
 
-PDF를 출력하기 전에도 `--pdf 한컴출력.pdf`를 생략하고 실행할 수 있다. `solution_answers`는 HWPX의 빠른 정답표와 문항별 해설 제목·정답을 대장의 문항 순서에 맞춰 대조한다. 빠른 정답표에 ‘해설참조’를 넣은 문항은 해당 해설 첫 줄의 전체 정답을 대조한다. `solution_pdf_answers`는 출력 PDF에서 읽을 수 있는 해설 제목·정답을 대조한다. 수식이 이미지로 출력됐거나 글꼴의 전용 문자와 숫자·기호의 대응을 확인할 수 없으면 검토 대상으로 표시한다. 해당 문항의 인쇄된 정답을 대장과 직접 대조한다. 풀이의 수학적 타당성은 문항별로 직접 검산한다.
+PDF 출력 전에는 `--pdf`와 `--ink-probe`, `--width-probe`를 모두 생략하고 구조·내용 검사를 실행할 수 있다. `solution_answers`는 HWPX의 빠른 정답표와 문항별 해설 제목·정답을 대장의 문항 순서에 맞춰 대조한다. 빠른 정답표에 ‘해설참조’를 넣은 문항은 해당 해설 첫 줄의 전체 정답을 대조한다. `solution_pdf_answers`는 출력 PDF에서 읽을 수 있는 해설 제목·정답을 대조한다. 수식이 이미지로 출력됐거나 글꼴의 전용 문자와 숫자·기호의 대응을 확인할 수 없으면 검토 대상으로 표시한다. 해당 문항의 인쇄된 정답을 대장과 직접 대조한다. 풀이의 수학적 타당성은 문항별로 직접 검산한다.
 
 같은 명령의 `solution_heading_alignment`는 출력 PDF에서 해설 첫 줄의 배치를 확인한다. 문항 정보와 ‘정답’·답이 같은 줄에 있는지, 답의 끝이 왼쪽 단 또는 오른쪽 단의 실제 본문 오른쪽 끝에 맞는지 살핀다. `solution_pdf_answers`의 정답 값 대조와 첫 줄의 위치 판정을 각각 기록한다. 자동 판독이 어려운 수식·글꼴·지면은 해당 문항을 확대해 확인한다.
 
@@ -46,7 +46,12 @@ PDF를 출력하기 전에도 `--pdf 한컴출력.pdf`를 생략하고 실행할
 
 전용 문자를 판독한 근거는 작업용 정답대장의 선택 항목 `pdf_glyphs`에 보관한다. `sha256`에는 실제 출력 PDF의 SHA-256을 쓴다. `fonts`의 키는 PDF의 글꼴 이름이고, 각 글꼴의 값은 문자 코드(`U+…` 형식)와 화면을 확대해 확인한 숫자·기호의 대응표다. 정답의 기대값과 독립적으로 해당 PDF의 획을 읽어 기록한다. PDF가 바뀌면 새 파일에서 대응을 다시 확인한다. 전용 문자의 대응표가 없거나 일부 코드가 빠졌거나 판독이 모호하면 해당 정답을 검토 대상으로 둔다.
 
-수식 이미지의 끝 획이 경계에 닿으면 수식 상자에 여유를 준 검수 사본과 대조한다. 원래 스크립트·글꼴·크기를 보존하고 상자의 폭과 높이만 넉넉하게 준 HWPX를 한컴에서 다시 출력한다. 통합 검사 명령에 `--ink-probe 검수사본.hwpx 검수사본.pdf`를 추가하면 같은 수식의 끝 획을 대조한다. JSON의 `coverage`에서 대응한 수식 개수와 대응이 남은 쪽을 확인하고, 자동 측정이 어려운 곳은 확대해 본다.
+**수식 끝 획 전수 대조**는 문제지·해설지에 공통으로 적용한다. 최종본과 [수식 측정본](tools/equation_probe.py)을 새 한컴 세션에서 함께 출력한 뒤 제7절의 명령을 사용한다. 스크립트·글꼴·기본 크기·버전·색·표시 방식으로 식을 찾고 개체 크기, 출력 배율과 공통 영역의 획을 대조한다. 최종본에서 반복된 각 식을 따로 검사한다. 맨 끝의 흰 열만 보고 통과시키지 않는다.
+
+- `checks.equation_ink`에서 `coverage.total_equations`, `coverage.matched_equations`, `compared_equations`가 같은지 확인한다. 첫 값은 저장된 수식 수, 둘째는 최종 PDF와 연결한 수, 셋째는 측정본에서 비교할 수 있었던 개체 수다. 측정본에서 같은 식을 한 번씩만 출력했다면 `probe_coverage`의 개수는 이보다 작을 수 있다.
+- `equation_ink_clipped`는 겹치는 영역의 획이 일치하고 모든 유효 대조에서 잘려 나간 잉크가 2픽셀 이상일 때 실패한다. `lost_right_pixels`와 `lost_bottom_pixels`는 누락된 어두운 픽셀의 개수다. 한 픽셀 차이, 서로 다른 대조 결과, 빈 이미지, 비교할 수 없는 식, 여유 부족은 검토한다. 끝에 흰 열이 있더라도 측정본에서 오른쪽 바깥에 닫는 괄호·지수 등 별도 획이 남는지 확인한다.
+- `measurements`에서 실제 쪽과 식별 가능한 문항 번호, `equation_id`, `script`, `bbox`로 위치를 찾는다. `width_hwp`는 저장 폭이다. `ink_end_pt`와 `widest_ink_end_pt`는 이번 측정본과 세션 전체에서 각각 잰 오른쪽 끝 위치다. `recommended_width_hwp`는 가장 넓은 값에 1.5pt를 더해 한글 단위로 올림한 권장 폭이다. `equation_right_clearance`는 출력의 흰 여유와 최대 실측 폭을 반영한 여유 중 작은 쪽이 반 픽셀 반올림 허용분을 고려해도 목표에 못 미칠 때 표시한다.
+- `--ink-probe`는 최종 출력과 같은 세션에서 만든 측정본 한 쌍에 쓴다. 조판 중 별도 세션의 측정값도 확보했다면 이전 측정본마다 `--width-probe 이전측정본.hwpx 이전측정본.pdf`를 추가한다. 세션 사이에는 같은 식의 실측 폭만 비교한다. 이전 측정본에 식과 서식이 모두 일치하는 항목이 하나도 없으면 검사 입력을 확인한다. 해시로 각 사본과 PDF의 짝을 확인한다. 자동 검사는 원본을 수정하지 않는다.
 
 그림이 있는 파일은 `--figure-provenance 그림출처.json`으로 본문에 연결된 전체 그림을 대조한다. JSON의 `figures` 배열에 내장 참조 ID `binary_id`, ZIP 내부 경로 `member`, 원본 위치나 근거 `source`, 원본 종류 `source_type`, 적용한 처리 `treatment`, 최종 그림 `sha256`을 적는다. 원본 종류는 `camera`, `non_camera`, `unknown`, 처리는 `redrawn`, `retained`, `edited`를 쓴다. 촬영 그림은 `redrawn`과 재작도 근거 `redraw`를 기록하고, 독립된 원본 크롭이 있으면 `source_sha256`도 넣는다. 촬영 원본의 유지·부분 수정과 원본 크롭의 재사용을 실패로, 출처 미확인이나 근거 누락을 검토 대상으로 보고한다. 해시는 파일 동일성을 판정하며 촬영 여부와 작도 정확성은 자료와 실제 지면을 대조해 확인한다. [그림 출처 검사](tools/figure_provenance.py)
 
@@ -85,6 +90,8 @@ PDF를 출력하기 전에도 `--pdf 한컴출력.pdf`를 생략하고 실행할
 ## 3. 수식의 크기·겹침·기호
 
 - [ ] 수식은 편집 가능한 한글 수식이며 **`HancomEQN` 11pt**로 표시된다. 독립해서 제시한 완결된 식은 단이나 상자의 실제 내용 폭 가운데에 놓이고, 문장 속 수식은 문장 흐름을 따른다. 제목 없는 조건 상자에서 항목에 딸린 식은 제4절의 시작선에 맞는다.
+- [ ] 본문·독립 수식·표·보기·선지·정답·풀이의 모든 수식을 측정본과 대조했다. 같은 스크립트가 반복된 곳도 각각 확인했다. 끝 글자가 숫자·괄호·위아래첨자·프라임인 곳은 기호가 통째로 빠지지 않았는지 살폈다.
+- [ ] 폭을 다시 정한 뒤 조사와의 간격, 분수선·선지 번호의 높이, 셀·단 경계, 줄바꿈과 쪽수를 재확인했다. 바뀐 최종본을 새로 출력하고 `equation_ink`의 비교 개수와 수정한 위치를 확인했다.
 - [ ] 수식의 마지막 획과 다음 한글의 첫 획을 확대한다. `AB를`, `x의`처럼 조사가 붙는 곳에서 글자가 수식을 침범하거나 간격이 과하게 벌어지지 않는다. 줄이 바뀔 때 수식과 조사를 같은 줄에 둔다. 자동 검사가 수식 끝 획부터 조사 첫 획까지 넓은 간격을 표시한 곳은 수식 개체의 폭과 본문 공백을 함께 확인한다. 별도 낱말은 경계가 보이고, 단독 이탤릭 `C`·`Z` 뒤에 한글이 이어질 때는 `Alt+Space` 고정폭 빈칸 한 번이 적용돼 있다.
 - [ ] 확률변수 `X`가 닫는 소괄호 앞에 오는 기댓값·분산 등에서는 백틱 한 개를 확인한다. 고정 괄호를 가변 괄호로 바꾼 뒤 기본 여백이 줄어든 곳에서는 따옴표로 묶은 빈칸 하나로 획의 분리를 확인한다.
 - [ ] 분자·분모·분수선, 근호의 윗선, 위아래첨자, 닫는 괄호, 벡터 화살촉의 끝 획까지 보인다. 특히 마지막 첨자나 괄호가 수식 상자 끝에서 잘리는 곳을 확인한다.
@@ -178,21 +185,26 @@ Python 3.11 이상, Python용 Playwright 1.48 이상, Chromium, PyMuPDF가 필�
 
 ### 문제지와 해설지 실행 예시
 
-```sh
-python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지
-python docs/hwpx/tools/webhwp_check.py 해설지.hwpx --out 검수/해설지
-python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지/original.pdf --expected 문항대장.json --json
-python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --pdf 검수/해설지/original.pdf --expected 정답대장.json --json
-```
-
-자동으로 고른 구절이 본문이나 표 셀을 대표하는지 확인한다. 필요한 경우 실제 파일에 있는 문자열을 `--body`와 `--cell`로 지정한다. 학산여중 1학년 문제지 예시에서는 `--body "모두 만족시키는 도형은" --cell "오각기둥"`을 쓸 수 있다. 다른 시험지에서는 그 시험지의 구절을 쓴다. 그림 출처·기하 대장과 수식 끝 획 검사는 위 자동 검사 범위에 따라 해당 옵션을 추가한다.
-
-수식 이미지가 경계에 닿으면 원문 수식을 유지하고 개체의 여유 폭·높이만 늘린 검수용 HWPX를 준비한다. 웹한글 실행 도구에는 사본 한 개를 넘긴다. 통합 검사에는 그 사본과 같은 세션에서 출력한 `ink-probe.pdf`를 함께 넘긴다.
+편집 수식이 있는 파일은 [측정본 도구](tools/equation_probe.py)로 수식만 모아 폭·높이를 넉넉하게 준 별도 사본을 만든다. 도구는 원본과 이미 있는 파일을 덮어쓰지 않는다. 스크립트와 서식을 확인한 조판용 측정본이 이미 있으면 그대로 쓸 수 있다. 편집 수식이 전혀 없는 문서는 측정본 생성과 두 검사 명령의 `--ink-probe`를 생략한다.
 
 ```sh
-python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지2 --ink-probe 수식여유.hwpx
-python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지2/original.pdf --expected 문항대장.json --ink-probe 수식여유.hwpx 검수/문제지2/ink-probe.pdf --json
+python docs/hwpx/tools/equation_probe.py 문제지.hwpx 문제지_측정.hwpx
+python docs/hwpx/tools/equation_probe.py 해설지.hwpx 해설지_측정.hwpx
+python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지 --ink-probe 문제지_측정.hwpx
+python docs/hwpx/tools/webhwp_check.py 해설지.hwpx --out 검수/해설지 --ink-probe 해설지_측정.hwpx
+python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지/original.pdf --ink-probe 문제지_측정.hwpx 검수/문제지/ink-probe.pdf --expected 문항대장.json --json
+python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --pdf 검수/해설지/original.pdf --ink-probe 해설지_측정.hwpx 검수/해설지/ink-probe.pdf --expected 정답대장.json --json
 ```
+
+1. 각 웹한글 검수는 조판 때 사용한 세션과 분리한다. 도구가 자동 선택한 본문·표 셀의 구절을 확인한다. 예를 들어 학산여중 1학년 문제지에서는 `--body "모두 만족시키는 도형은" --cell "오각기둥"`을 쓸 수 있다. 그림 출처·기하 대장은 위 자동 검사 범위에 따라 추가한다.
+2. 웹한글 실행 도구의 `--ink-probe`에는 측정 HWPX 하나를 넘긴다. 통합 검사에서는 같은 HWPX와 그 세션의 `ink-probe.pdf`를 순서대로 넘긴다. `evidence.json`의 `sha256`, `ink_probe_sha256`과 `files`의 두 출력 해시를 검사 입력과 대조한다. 수정 전의 PDF를 새 최종본과 섞지 않는다.
+3. 별도 세션에서 측정한 같은 식이 더 넓게 출력되는지 확인할 때에는 아래처럼 이전 자료를 추가한다. 원래 식과 서식이 달라졌거나 측정본의 여유가 부족하면 다시 측정한다.
+
+```sh
+python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --expected 정답대장.json --pdf 검수/해설지/original.pdf --ink-probe 해설지_측정.hwpx 검수/해설지/ink-probe.pdf --width-probe 조판/측정.hwpx 조판/측정.pdf --json
+```
+
+4. 표시된 수식은 [원칙서 제11절](HWPX_TYPESETTING_STANDARD.md#모든-수식의-오른쪽-끝-획과-개체-폭)에 따라 개체 폭과 배치를 보완한다. 수정 후 새 폴더에서 출력·대조·재열기를 다시 실행한다. 측정본은 작업 기록에만 보관한다.
 
 ### 실행 결과와 직접 대조할 항목
 
@@ -200,6 +212,7 @@ python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지2/o
 | --- | --- |
 | `screens/page-*.png` | 편집기의 쪽 표시를 확인하며 이동해 캡처한 화면이다. 전 쪽에서 문항 순서와 표시를 확인한다. 가려진 영역이나 확대가 필요한 수식·표·도형은 편집기에서 추가로 확인한다. |
 | `original.pdf` | 편집 전 사본에서 웹한글의 `saveFile`로 직접 저장한 PDF다. 브라우저 인쇄와 보조 렌더는 별도로 기록한다. 원본과 이 PDF를 문항별로 대조하고 해당 HWPX와 짝지어 통합 검사를 실행한다. |
+| `ink-probe.pdf` | 같은 세션에서 먼저 출력한 측정용 수식이다. 원본과 출력 배치가 다르므로 스크립트와 서식으로 연결한다. |
 | `resaved.hwpx`, `reopened.pdf` | 변경 없이 따로 저장해 다시 연 결과다. 두 출력의 쪽수와 쪽별 크기·렌더 픽셀을 비교한다. 차이가 나면 해당 쪽의 수식·표·그림·단 경계를 확인한다. |
 | `edited.hwpx`, `edited.png`, `edited.pdf` | 별도 사본에서 본문·표 셀·수식을 수정한 뒤 저장하고 다시 연 결과다. 본문과 셀의 시험 문구, 재열기한 수식의 내용과 표시, 주변 배치를 확인한다. 납품 폴더에는 올리지 않는다. |
 | `evidence.json` | 실행 단계, 웹한글·Chromium·Playwright 버전, 최종본과 증거 파일의 SHA-256, 쪽수, 편집 시험 결과를 확인한다. 입력 파일의 해시가 바뀌면 새 파일로 다시 검사한다. |
