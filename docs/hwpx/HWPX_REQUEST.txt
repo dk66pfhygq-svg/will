@@ -29,15 +29,21 @@ https://github.com/dk66pfhygq-svg/will/tree/main/docs/hwpx
 저장소 루트에서 아래 명령을 사용해 줘. 파일명과 대장 경로는 실제 작업에 맞추고 검수할 때마다 새 결과 폴더를 사용해 줘.
 
 python docs/hwpx/tools/webhwp_check.py --probe
-python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지
-python docs/hwpx/tools/webhwp_check.py 해설지.hwpx --out 검수/해설지
+python docs/hwpx/tools/equation_probe.py 문제지.hwpx 문제지_측정.hwpx
+python docs/hwpx/tools/equation_probe.py 해설지.hwpx 해설지_측정.hwpx
+python docs/hwpx/tools/webhwp_check.py 문제지.hwpx --out 검수/문제지 --ink-probe 문제지_측정.hwpx
+python docs/hwpx/tools/webhwp_check.py 해설지.hwpx --out 검수/해설지 --ink-probe 해설지_측정.hwpx
 
 --probe는 문서 없이 실행 환경을 확인하는 단계야. 실제 문서의 모든 쪽에서 편집기 화면과 한컴이 직접 저장한 original.pdf를 원본과 문항별로 대조해 줘. 변경 없이 따로 저장한 사본을 다시 열어 출력이 같은지 확인해 줘. 또 다른 사본에서 본문·수식·표 셀을 직접 수정하고 저장한 뒤 다시 열어 변경 사항과 배치를 확인해 줘. 필요하면 파일에 맞춰 --body와 --cell로 편집할 구절을 지정해 줘.
 
-python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지/original.pdf --expected 문항대장.json --json
-python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --pdf 검수/해설지/original.pdf --expected 정답대장.json --json
+python docs/hwpx/tools/audit_release.py 문제지.hwpx --pdf 검수/문제지/original.pdf --ink-probe 문제지_측정.hwpx 검수/문제지/ink-probe.pdf --expected 문항대장.json --json
+python docs/hwpx/tools/audit_release.py 해설지.hwpx --kind solution --pdf 검수/해설지/original.pdf --ink-probe 해설지_측정.hwpx 검수/해설지/ink-probe.pdf --expected 정답대장.json --json
 
-그림이 있으면 출처 대장과 글자 배경을 확인하고, 기하 대장이 있으면 함께 검사해 줘. 수식 끝 획이 의심되면 검수서의 --ink-probe 예시에 따라 여유 폭·높이를 준 사본과 최종본을 같은 웹한글 세션에서 출력해 대조해 줘. 오류와 검토 대상은 원인을 확인하고 수정 후 다시 검사해 줘.
+수식이 있으면 본문·조건·표·선지·정답·해설의 모든 수식을 대조해 줘. 오른쪽에 흰칸이 남아도 마지막 괄호나 지수가 통째로 사라질 수 있어. 같은 식이 여러 번 쓰인 위치도 각각 확인해 줘. 편집 수식이 없는 파일은 측정본 생성과 --ink-probe를 생략해 줘.
+
+조판 세션과 별개인 새 웹한글 세션에서 각 측정본과 최종본을 함께 출력해 줘. 이전 측정본도 있으면 통합 검사에 --width-probe 이전측정본.hwpx 이전측정본.pdf를 추가해 줘. 식마다 가장 넓은 실측 폭에 오른쪽 여유 1.5pt를 목표로 개체 폭을 정해 줘. equation_ink에서 전체 수식 수와 최종 출력 및 측정본에 대응한 수를 확인해 줘. 폭을 고치면 조사·선지·셀·단과 줄바꿈을 다시 살피고 새로 출력해 재검사해 줘.
+
+그림이 있으면 출처 대장과 글자 배경을 확인하고, 기하 대장이 있으면 함께 검사해 줘. 오류와 검토 대상은 원인을 확인하고 수정 후 다시 검사해 줘.
 
 구조·내용, 보조 렌더, 한컴 화면, 한컴 출력 PDF, 편집·저장·재열기를 각각 기록해 줘. evidence.json, 화면 캡처와 PDF를 직접 검토하고 웹한글과 Windows 한글에서 확인한 범위를 구분해 줘. 실행이 막히면 실제로 시도한 단계와 오류를 적고, 해결 가능한 문제는 조치한 뒤 재시도해 줘. 실패와 미실시를 구분하고 가능한 작업은 끝까지 진행해 줘.
 
