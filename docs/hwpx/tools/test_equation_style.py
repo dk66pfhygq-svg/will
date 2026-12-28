@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 from equation_parentheses import normalize_parentheses
 from equation_style import (
-    audit_density_case_spacing, audit_parallel_text, equation_issues, fix_conditional_probability_spacing,
+    audit_density_case_spacing, audit_parallel_text, equation_findings, equation_issues, fix_conditional_probability_spacing,
     normalize_composition, normalize_logarithms, normalize_parallel_relation, normalize_terminal_by_spacing,
     parallel_text_edits, require_equation_style,
 )
@@ -231,24 +231,65 @@ class EquationStyleTest(unittest.TestCase):
             with self.subTest(script=script):
                 self.assert_rule(script, '표본평균이 들어간')
 
-    def test_three_absolute_bar_rules_exclude_other_mathematical_bars(self):
-        valid = ('rm P it (vert ` Z `` vert LEQ 1.96)=0.95', 'vert ` it Z `` vert',
-                 'vert ` x^{3}-ax+b ` vert', 'LEFT | ` vert ` x ` vert + a ` RIGHT |',
-                 'LEFT | {x_{2}} over {x_{1}} RIGHT | = {1} over {2}',
-                 '{1} over {LEFT | ` f(t) ` RIGHT |}',
-                 'LEFT | vec {rm OA}+vec {rm BC} RIGHT |',
-                 'LEFT | matrix{a & b # c & d} RIGHT |', 'LEFT || v RIGHT ||',
-                 'rm P it LEFT ( B ` vert ` A RIGHT )')
-        for script in valid:
+    def test_absolute_values_in_2028_exam_and_solution(self):
+        for source, target, count in (
+                ('vert ` c ` vert =2 vert ` b ` vert', 'LEFT | c RIGHT | =2 LEFT | b RIGHT |', 2),
+                ('LEFT | ` a_{1} ` RIGHT |+LEFT | ` a_{2} ` RIGHT |',
+                 'LEFT | a_{1} RIGHT |+LEFT | a_{2} RIGHT |', 2),
+                ('f LEFT ( x RIGHT )=vert ` 2 rm sin it ` ax+b ` vert',
+                 'f LEFT ( x RIGHT )=LEFT | 2 rm sin it ` ax+b RIGHT |', 1),
+                ('vert ` h LEFT ( x RIGHT ) ` vert = LEFT | {g LEFT ( x RIGHT )-g LEFT ( k RIGHT )} over {x-k} RIGHT |',
+                 'LEFT | h LEFT ( x RIGHT ) RIGHT | = LEFT | {g LEFT ( x RIGHT )-g LEFT ( k RIGHT )} over {x-k} RIGHT |', 1),
+                ('rm P it LEFT ( vert ` X-5 ` vert LEQ 3 RIGHT )',
+                 'rm P it LEFT ( LEFT | X-5 RIGHT | LEQ 3 RIGHT )', 1)):
+            with self.subTest(source=source):
+                found = list(equation_findings(source))
+                self.assertEqual([f.get('code') for f in found], ['absolute-value'] * count)
+                self.assertEqual(found[0]['position'], source.index('vert' if 'vert' in source else 'LEFT |') + 1)
+                self.assertEqual(normalize_equation(source), target)
+                self.assertEqual(normalize_equation(target), target)
+                self.assertEqual(list(equation_issues(target)), [])
+
+    def test_scalar_bars_at_each_depth_use_default_inner_spacing(self):
+        for source, target in (
+                ('vert ` it Z `` vert', 'LEFT | it Z RIGHT |'),
+                ('LEFT | ` Z `` RIGHT |', 'LEFT | Z RIGHT |'),
+                ('LEFT | ` {x_{2}} over {x_{1}} RIGHT |', 'LEFT | {x_{2}} over {x_{1}} RIGHT |'),
+                ('left vert ~ x " " right vert', 'LEFT | x RIGHT |'),
+                ('|x|=2|y|', 'LEFT | x RIGHT |=2 LEFT | y RIGHT |'),
+                ('∣x∣', 'LEFT | x RIGHT |'),
+                ('LEFT | ` vert ` x ` vert + a ` RIGHT |', 'LEFT | LEFT | x RIGHT | + a RIGHT |'),
+                ('vert vert x vert -1 vert', 'LEFT | LEFT | x RIGHT | -1 RIGHT |'),
+                ('|x||y|', 'LEFT | x RIGHT | LEFT | y RIGHT |'),
+                ('| |x| |', 'LEFT | LEFT | x RIGHT | RIGHT |'),
+                ('abs(x-1)', 'LEFT | x-1 RIGHT |'),
+                ('{1} over {LEFT | ` f(t) ` RIGHT |}', '{1} over {LEFT | f LEFT ( t RIGHT ) RIGHT |}'),
+                ('LEFT { x ` vert ` |x|<1 RIGHT }', 'LEFT { x ` vert ` LEFT | x RIGHT |<1 RIGHT }'),
+                ('rm P it LEFT ( |Z| LEQ 2 ` vert ` A RIGHT )',
+                 'rm P it LEFT ( LEFT | Z RIGHT | LEQ 2 ` vert ` A RIGHT )')):
+            with self.subTest(source=source):
+                self.assert_rule(source, '절댓값')
+                self.assertEqual(normalize_equation(source), target)
+                self.assertEqual(normalize_equation(target), target)
+                self.assertEqual(list(equation_issues(target)), [])
+
+    def test_unrelated_bars_are_unchanged(self):
+        for script in ('LEFT | vec {rm OA}+vec {rm BC} RIGHT |', 'vert vec {rm OA} vert',
+                       'LEFT | matrix{a & b # c & d} RIGHT |', 'LEFT || v RIGHT ||', '||v||',
+                       'rm P it LEFT ( B ` vert ` A RIGHT )', 'LEFT { x ` | ` x>0 RIGHT }',
+                       'LEFT . f LEFT ( x RIGHT ) RIGHT |_{a}^{b}', 'a | b', 'j ⫽ k', 'rm ABS it',
+                       '"vert x vert" + "|x|"', 'A vert B,` C vert D'):
             with self.subTest(script=script):
-                self.assertEqual([], list(equation_issues(normalize_parentheses(script))))
-        for script in ('rm P it (vert ` Z ` vert LEQ 1.96)=0.95', 'LEFT | ` Z ``` RIGHT |'):
+                self.assertEqual(normalize_equation(script), script)
+                self.assertFalse(any('절댓값' in message for message in equation_issues(script)))
+
+    def test_invalid_bar_scopes_require_review(self):
+        for script in ('LEFT | x', 'x RIGHT |', 'LEFT | ` RIGHT |', 'vert x', 'vert x # y vert',
+                       'vert x & y vert', 'abs x', 'LEFT | x vert', 'vert x vert + vert y'):
             with self.subTest(script=script):
-                self.assert_rule(script, '단독 이탤릭 Z 절댓값')
-        self.assert_rule('vert ` x^{3}-ax+b vert', '일반 스칼라 절댓값')
-        self.assert_rule('LEFT | ` {x_{2}} over {x_{1}} RIGHT |', '세로 분수를 감싸는 절댓값')
-        self.assert_rule('vert {x_{2}} over {x_{1}} vert', '세로 분수를 감싸는 절댓값')
-        self.assert_rule('LEFT | ` vert x vert + a ` RIGHT |', '일반 스칼라 절댓값')
+                self.assertEqual(normalize_equation(script), script)
+                self.assertIn('ambiguous-absolute-value', [f.get('code') for f in equation_findings(script)])
+
 
     def test_conditional_probability_bar_requires_one_short_space_on_each_side(self):
         # 2026년 9월 평가원 확률과 통계 24번.

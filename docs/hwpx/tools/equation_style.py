@@ -19,7 +19,6 @@ SPACING = {'`', '~'}
 STYLE = {'rm', 'it'}
 OPENERS = {')': '(', '}': '{', ']': '[', '|': '|'}
 SET_OPERATORS = {'cap', 'cup', '∩', '∪', 'subset', 'supset', 'in', 'notin', '∈', '∉', '∅'}
-NONSCALAR = {'vec', 'matrix', 'pmatrix', 'dmatrix', 'bmatrix', 'vmatrix'}
 RELATION = {'=', '<', '>', '≤', '≥', '≠', 'leq', 'geq', 'neq', 'in', 'notin', '∈', '∉'}
 HANGUL = re.compile('[가-힣]')
 SIMPLE_ITEM = re.compile(r'[A-Za-z]|[-+]?\d+(?:\.\d+)?')
@@ -234,33 +233,143 @@ def mean_and_complement_issues(script, matches, tokens, ends, italic):
             yield '이탤릭 B의 여사건·여집합은 위첨자 C 앞에 백틱 한 개 필요'
 
 
-def absolute_issues(script, matches, tokens, italic, opening, closing, scaled):
-    end = closing - scaled
-    start = opening + 1
-    if (scaled and tokens[start] == '|' and tokens[closing + 1:closing + 2] == ['|']
-            and matches[opening].end() == matches[start].start()
-            and matches[closing].end() == matches[closing + 1].start()):
-        return  # A double bar is a norm.
-    content = {token.lower() for token in tokens[start:end]}
-    if not content or content & NONSCALAR or content <= SPACING | {'vert', '|'}:
+ABSOLUTE_RULE = '스칼라 절댓값은 안쪽에 추가 공백 명령 없이 LEFT | 식 RIGHT | 형식으로 입력'
+BAR_TOKENS = {'vert', 'lvert', 'rvert', '|', '∣', '｜'}
+NONSCALAR = {'vec', 'matrix', 'pmatrix', 'dmatrix', 'bmatrix', 'vmatrix'}
+
+
+def double_bar(matches, index):
+    return (index + 1 < len(matches) and matches[index][0] == matches[index + 1][0] == '|'
+            and matches[index].end() == matches[index + 1].start())
+
+
+def plain_bar_pairs(matches, tokens, bars, start, stop):
+    """Pair legacy bars at one depth. Never pair across a condition, cell or row."""
+    if not bars:
         return
-    first = next_nonspace(tokens, start)
-    last = end
-    while last > first and tokens[last - 1] in SPACING:
-        last -= 1
-    letters = [index for index in range(first, last) if tokens[index].lower() not in STYLE]
-    is_italic_z = len(letters) == 1 and tokens[letters[0]] == 'Z' and italic[letters[0]]
-    if 'over' in content:
-        if (not scaled or not gap_is(script, matches, start, first, '')
-                or not gap_is(script, matches, last, end, '')):
-            yield '세로 분수를 감싸는 절댓값은 LEFT |와 RIGHT |를 쓰고 양끝의 추가 공백 생략'
-    elif is_italic_z:
-        if (not gap_is(script, matches, start, first, '`')
-                or not gap_is(script, matches, last, end, '``')):
-            yield '단독 이탤릭 Z 절댓값은 여는 막대 뒤 백틱 한 개, 닫는 막대 앞 두 개 필요'
-    elif (not gap_is(script, matches, start, first, '`')
-          or not gap_is(script, matches, last, end, '`')):
-        yield '일반 스칼라 절댓값의 두 막대 안쪽에 백틱 한 개씩 필요'
+    # An odd bar may separate events or introduce a set condition. Strip only
+    # an unambiguous infix separator, leaving both sides to be parsed separately.
+    if len(bars) % 2:
+        if len(bars) == 1:
+            i = bars[0]
+            if (i == start or i == stop - 1) and tokens[i + 1:i + 2] != ['_']:
+                yield i, None
+            return
+        candidates = [i for i in bars[::2] if start < i < stop - 1
+                      and tokens[i - 1:i + 2:2] == ['`', '`']]
+        if len(candidates) != 1:
+            yield bars[0], None
+            return
+        cut = bars.index(candidates[0])
+        yield from plain_bar_pairs(matches, tokens, bars[:cut], start, bars[cut])
+        yield from plain_bar_pairs(matches, tokens, bars[cut + 1:], bars[cut] + 1, stop)
+        return
+
+    # An opening next to another opening (or after a sign) starts a nested
+    # pair. A bar following a closing can instead start the next factor.
+    stack, pairs = [], []
+    for i in bars:
+        prev = i - 1
+        while prev >= start and is_script_spacing(tokens[prev]):
+            prev -= 1
+        if (not stack or prev == stack[-1] or tokens[prev].lower() in
+                {'+', '-', '−', 'times', 'div', 'cdot', '×', '÷', 'over'}):
+            stack.append(i)
+        else:
+            pairs.append((stack.pop(), i))
+    if stack:
+        yield bars[0], None
+        return
+    # Keep double bars for norms, including ||v|| in a larger expression.
+    norms = {(left, right) for left, right in pairs
+             if double_bar(matches, left) and double_bar(matches, right - 1)
+             and (left + 1, right - 1) in pairs}
+    for left, right in pairs:
+        if (left, right) not in norms and (left - 1, right + 1) not in norms:
+            yield left, right
+
+
+def absolute_ranges(matches, tokens, ends):
+    """Yield inclusive delimiters and the inner token slice for each possible scalar pair."""
+    # LEFT || and RIGHT || each use two tokens. Keep the second bar out of
+    # both the enclosed and the enclosing ordinary-bar scans.
+    double = set()
+    for opening, closing in ends.items():
+        if tokens[opening] == '|':
+            if double_bar(matches, opening) and double_bar(matches, closing):
+                double.update((opening + 1, closing + 1))
+            else:
+                yield opening - 1, opening + 1, closing - 1, closing
+    for i, token in enumerate(tokens):
+        if token.lower() != 'abs' or (token == 'ABS' and i and tokens[i - 1].lower() == 'rm'):
+            continue  # An upright point label such as rm ABS is not a function.
+        opening = i + 1
+        if opening < len(tokens) and tokens[opening].lower() == 'left':
+            opening += 1
+        if opening in ends and tokens[opening] in {'(', '{'}:
+            close = ends[opening]
+            yield i, opening + 1, close - (tokens[close - 1].lower() == 'right'), close
+        else:
+            yield i, None, None, None
+
+    for opening, closing in [(None, len(tokens)), *ends.items()]:
+        start = 0 if opening is None else opening + 1
+        stop = closing - (closing > start and tokens[closing - 1].lower() == 'right')
+        bars = []
+        for i in top_level(ends, start, stop + 1):
+            if i == stop or tokens[i] in {'#', '&', ','} or tokens[i].lower() in RELATION:
+                for left, right in plain_bar_pairs(matches, tokens, bars, start, i):
+                    yield left, left + 1, right, right
+                start, bars = i + 1, []
+            elif tokens[i] == '|' and i not in ends and i not in double:
+                if i and tokens[i - 1].lower() in {'left', 'right'}:
+                    # A single right bar with an invisible left is evaluation.
+                    if tokens[i - 1].lower() == 'left' or tokens[i + 1:i + 2] != ['_']:
+                        yield i, None, None, None
+                else:
+                    bars.append(i)
+
+
+def absolute_value_sites(script, matches):
+    """Yield the source offset and edits. Empty edits mean valid, None means ambiguous."""
+    tokens = ['|' if m[0].lower() in BAR_TOKENS else m[0] for m in matches]
+    if '|' not in tokens and not any(t.lower() == 'abs' for t in tokens):
+        return
+    ends = group_closings(tokens)
+    ranges = list(absolute_ranges(matches, tokens, ends))
+    closings = {right for _, _, _, right in ranges if right is not None}
+    for left, start, stop, right in ranges:
+        offset = matches[left].start()
+        if right is None:
+            yield offset, None
+            continue
+        if any(t.lower() in NONSCALAR for t in tokens[start:stop]):
+            continue
+        while start < stop and is_script_spacing(tokens[start]):
+            start += 1
+        while stop > start and is_script_spacing(tokens[stop - 1]):
+            stop -= 1
+        if start == stop:
+            yield offset, None
+            continue
+        # Separate a numeric coefficient or the previous factor's closing bar.
+        gap = offset and (script[offset - 1].isalnum() or (
+            left and tokens[left - 1] == '|' and left - 1 in closings
+            and matches[left - 1].end() == offset))
+        prefix = ' LEFT | ' if gap else 'LEFT | '
+        edits = ((offset, matches[start].start(), prefix),
+                 (matches[stop - 1].end(), matches[right].end(), ' RIGHT |'))
+        yield offset, tuple((a, b, value) for a, b, value in edits if script[a:b] != value)
+
+
+def normalize_absolute_values(script):
+    """Rewrite only paired scalar bars. Leave ambiguous scopes for manual review."""
+    sites = list(absolute_value_sites(script, list(TOKEN.finditer(script))))
+    if any(edits is None for _, edits in sites):
+        return script
+    for start, stop, text in sorted((e for _, edits in sites for e in edits), reverse=True):
+        script = script[:start] + text + script[stop:]
+    return script
 
 
 def simple_items(script, matches, tokens, commas, start, stop):
@@ -322,12 +431,9 @@ def set_definition_issues(script, matches, tokens, ends, opening, closing):
         yield '두 집합 정의식을 가르는 쉼표 뒤에 백틱 두 개 필요'
 
 
-def delimiter_issues(script, matches, tokens, ends, italic, parenthesis_openings):
+def delimiter_issues(script, matches, tokens, ends, parenthesis_openings):
     regions = [(None, len(tokens)), *ends.items()]
     for opening, closing in regions:
-        if opening is not None and tokens[opening] == '|':
-            yield from absolute_issues(script, matches, tokens, italic, opening, closing, True)
-
         start = 0 if opening is None else opening + 1
         scalable = opening is not None and opening > 0 and tokens[opening - 1].lower() == 'left'
         has_scalable_end = closing > start and tokens[closing - 1].lower() == 'right'
@@ -357,11 +463,6 @@ def delimiter_issues(script, matches, tokens, ends, italic, parenthesis_openings
                     if (matches[comma].start() != matches[comma - 1].end() or not gap_is(
                             script, matches, comma + 1, next_nonspace(tokens, comma + 1), '``')):
                         yield '조건제시법에서 한글 조건을 잇는 쉼표는 앞에 붙이고 뒤에 백틱 두 개 필요'
-        elif bars and len(bars) % 2 == 0:
-            # Only at the same delimiter depth. An unpaired bar is a relation/condition.
-            if not any(right == next_nonspace(tokens, left + 1) for left, right in zip(bars, bars[1:])):
-                for left, right in zip(bars[::2], bars[1::2]):
-                    yield from absolute_issues(script, matches, tokens, italic, left, right, False)
 
         is_list_region = opening is None or tokens[opening] in {'(', '['} or (scalable and tokens[opening] == '{')
         if not commas or not is_list_region or bars:
@@ -709,12 +810,21 @@ def equation_issues(script):
         yield finding['message']
 
 
-def equation_findings(script):
+def equation_findings(script, *, absolute_counts=None):
     """Check the stored script as-is, with offsets for ambiguous input tokens."""
     matches = list(TOKEN.finditer(script))
     for site in boundaries(matches):
         yield {'code': site.code, 'position': site.start + 1,
                'message': f'{site.message} · 스크립트 문자 {site.start + 1}'}
+    for offset, edits in sorted(absolute_value_sites(script, matches), key=lambda site: site[0]):
+        if absolute_counts is not None:
+            state = 'ambiguous' if edits is None else 'nonconforming' if edits else 'canonical'
+            absolute_counts[state] += 1
+        if edits == ():
+            continue
+        message = ABSOLUTE_RULE if edits else '절댓값 막대의 짝과 범위를 원문에서 확인'
+        yield {'code': 'absolute-value' if edits else 'ambiguous-absolute-value',
+               'position': offset + 1, 'message': f'{message} · 스크립트 문자 {offset + 1}'}
     for rule in style_issues(script, matches):
         yield {'message': rule}
 
@@ -745,7 +855,7 @@ def style_issues(script, matches):
     for _ in conditional_probability_edits(script, matches, tokens, ends, italic):
         yield '조건부확률의 조건 구분 막대 양쪽에 백틱 한 개씩 필요'
     yield from fraction_issues(tokens, ends)
-    yield from delimiter_issues(script, matches, tokens, ends, italic, {pair.opening for pair in parentheses})
+    yield from delimiter_issues(script, matches, tokens, ends, {pair.opening for pair in parentheses})
     yield from function_issues(script, matches, tokens, ends, italic)
     yield from cases_issues(script, matches, tokens, ends)
     roman = False

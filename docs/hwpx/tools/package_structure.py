@@ -308,6 +308,25 @@ def check_split_set_definitions(paragraph, place, issues):
                                 "쉼표로 잇는 두 집합 정의를 편집 가능한 수식 하나에 넣고, 사이 쉼표 뒤에 백틱 두 개를 두세요."))
 
 
+# A scalar typed as prose, or an equation flanked by text bars, never reaches
+# the equation lexer. Match only simple operands, excluding P(A|B) and ||v||.
+TEXT_ABSOLUTE = re.compile(
+    r"(?<![|∣｜])[|∣｜](?![|∣｜])[ \t]*[+−-]?[a-zA-Z0-9α-ω\ufffc]"
+    r"[a-zA-Z0-9α-ω\ufffc_³²¹⁰⁴-⁹₀-₉+−*/^ \t-]*[|∣｜](?![|∣｜])"
+)
+
+
+def check_text_absolute_values(paragraph, place, issues):
+    parts = paragraph_content(paragraph)
+    if not any(kind == "text" and re.search("[|∣｜]", value) for kind, value in parts):
+        return
+    line = "".join(value if kind == "text" else "\ufffc" if kind == "math" else "\n"
+                   for kind, value in parts)
+    if TEXT_ABSOLUTE.search(line):
+        issues.append(Issue("absolute-value-text", place,
+                            "본문 막대로 만든 절댓값을 하나의 편집 가능한 수식 LEFT | 식 RIGHT |로 입력하세요."))
+
+
 def body_paragraphs(element):
     for child in element:
         if child.tag in {f"{PAR}header", f"{PAR}footer"}:
@@ -349,6 +368,7 @@ def check_section(section, part, groups, kind, issues, leading):
         texts = [run_text(run) for run in runs]
         place = f"{part} p[{index}] ID={paragraph.get('id', '없음')}"
         check_split_set_definitions(paragraph, place, issues)
+        check_text_absolute_values(paragraph, place, issues)
         for node, field, _ in triangle_text_edits(paragraph):
             issues.append(Issue("triangle-notation", place, f"{TRIANGLE_RULE} · {getattr(node, field)}"))
         if any(text.strip() for text in texts) or any(child.tag in LINE_OBJECTS for run in runs for child in run):
