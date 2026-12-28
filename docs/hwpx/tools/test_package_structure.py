@@ -124,6 +124,35 @@ class PackageStructureTest(unittest.TestCase):
                 self.write_package(section=SECTION.replace('f(x)', fixed))
                 self.assertEqual(check_hwpx(self.path, kind=kind)['equations']['status'], 'pass')
 
+    def test_absolute_values_checked_in_both_release_kinds(self):
+        for kind in ('exam', 'solution'):
+            with self.subTest(kind=kind):
+                source = 'vert ` c ` vert =2 LEFT | ` b ` RIGHT |'
+                self.write_package(section=SECTION.replace('f(x)', source))
+                result = audit_release(self.path, kind=kind)['checks']['equations']
+                self.assertEqual(result['status'], 'fail')
+                self.assertEqual(result['absolute_values'], {'canonical': 0, 'nonconforming': 2, 'ambiguous': 0})
+                self.assertEqual([item['position'] for item in result['issues']], [1, source.index('LEFT') + 1])
+                self.assertTrue(all(item['location'] == 'Contents/section0.xml #6' for item in result['issues']))
+                with self.assertRaisesRegex(ValueError, '절댓값'):
+                    require_hwpx(self.path, kind=kind)
+                fixed = 'LEFT | c RIGHT | =2 LEFT | b RIGHT |'
+                self.write_package(section=SECTION.replace('f(x)', fixed))
+                result = check_hwpx(self.path, kind=kind)['equations']
+                self.assertEqual(result['status'], 'pass')
+                self.assertEqual(result['absolute_values'], {'canonical': 2, 'nonconforming': 0, 'ambiguous': 0})
+
+    def test_text_bars_around_simple_and_editable_operands(self):
+        for kind in ('exam', 'solution'):
+            for label in ('|c|=2|b|', '∣x−1∣', '｜a₁｜'):
+                self.write_package(section=SECTION.replace('물음에 답하시오.', label))
+                self.assertIn('absolute-value-text', self.issues(kind=kind))
+            split = SECTION.replace('물음에 답하시오.', '|').replace('</hp:equation>', '</hp:equation><hp:t>|</hp:t>')
+            self.write_package(section=split)
+            self.assertIn('absolute-value-text', self.issues(kind=kind))
+            self.write_package(section=SECTION.replace('물음에 답하시오.', 'A | 수학 | 문항 P(A|B)+P(C|D) ||v||'))
+            self.assertNotIn('absolute-value-text', self.issues(kind=kind))
+
     def test_geometric_triangle_text_and_split_objects_follow_the_spine(self):
         source = SECTION.replace('f(x)', 'rm ABD').replace(' 물음에 답하시오.', '문항<hp:lineBreak/>▵ABC와 ▵')
         self.write_package(section_name="exam.xml", manifest=MANIFEST.replace("section0.xml", "exam.xml"),
