@@ -20,21 +20,26 @@ from audit_release import hancom_export
 from package_structure import PAR, package_parts, read_xml
 
 
-URL = "https://livedemo-hwp.sdk.hancom.com/"
+# The official HWP SDK live demo embeds this same-origin editor. Opening
+# the control directly keeps unrelated demo UI and analytics out of the session.
+URL = "https://livedemo.sdk.hancom.com/wasm/webhwpctrl/hwpctrl.html"
 READY = """() => {
     const e = document.querySelector('#hwpctrl_frame')?.contentWindow;
     return e?.hwpInitialized && e?.sdkInitialized && Boolean(window.HwpCtrlApp?.hwpCtrlImpl)
         && typeof e.HwpApp?.document?.getPath === 'function'
-        && typeof e.readFileWasm === 'function' && typeof saveFile === 'function'
-        && typeof getFormatExt === 'function' && Boolean(document.querySelector('input#open'));
+        && typeof e.readFileWasm === 'function' && typeof e.fileopen === 'function'
+        && typeof e.HwpApp.document.saveAs === 'function';
 }"""
+OFFLINE = """() => navigator.onLine === false &&
+    document.querySelector('#hwpctrl_frame')?.contentWindow?.navigator.onLine === false"""
 CURRENT = "document.querySelector('#hwpctrl_frame')?.contentWindow?.HwpApp?.document?.getPath?.() || ''"
 EXPORT = """async name => {
     const frame = document.querySelector('#hwpctrl_frame').contentWindow;
     const doc = frame.HwpApp.document;
     const path = doc.getPath();
     const dest = path.slice(0, path.lastIndexOf('/') + 1) + name;
-    if (!await saveFile(doc, dest, getFormatExt(name.split('.').pop()))) return null;
+    const format = name.endsWith('.pdf') ? 'PDFA' : 'HWPX';
+    if (!await doc.saveAs(dest, format, "")) return null;
     const data = frame.readFileWasm(dest);
     if (!data?.length) return null;
     let text = '';
@@ -111,25 +116,48 @@ def start_editor(browser, report, timeout):
     context.route_web_socket("**/*", lambda ws: ws.close())
     page = context.new_page()
     report["stage"] = "sdk_load"
-    response = page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+    try:
+        response = page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+    except Exception as error:
+        if "ERR_TUNNEL_CONNECTION_FAILED" in str(error):
+            report["connection_hint"] = "SDK 연결 실패. 공식 Live Demo의 편집기 주소와 프록시 CONNECT 응답을 확인하세요."
+        raise
+    report["sdk_http_status"] = response.status if response else None
     if not response or not response.ok or page.url != URL:
-        raise RuntimeError("웹한글 SDK 데모의 주소와 응답을 확인하세요.")
+        raise RuntimeError("웹한글 SDK 편집기 주소 변경 또는 응답 오류. 사본을 열지 않았습니다.")
     report["stage"] = "sdk_ready"
     page.wait_for_function(READY, timeout=timeout * 1000)
     report["stage"] = "offline"
     context.set_offline(True)
     context.route("**/*", lambda route: route.abort())
-    page.wait_for_function("() => navigator.onLine === false", timeout=10000)
+    page.wait_for_function(OFFLINE, timeout=10000)
     report["offline_before_open"] = True
     return page
 
 
 def open_copy(page, path, name):
-    if page.url != URL or page.evaluate("navigator.onLine") is not False:
+    if page.url != URL or page.evaluate(OFFLINE) is not True:
         raise RuntimeError("오프라인 상태를 확인할 수 없어 사본을 열지 않았습니다.")
     previous = page.evaluate(CURRENT)
-    page.locator("input#open").set_input_files(
+    # The current SDK accepts a browser File in the embedded control.
+    # No form submission, server conversion or network access is involved.
+    page.evaluate("""() => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.id = "offline-copy";
+        input.hidden = true;
+        document.body.append(input);
+    }""")
+    upload = page.locator("input#offline-copy")
+    upload.set_input_files(
         {"name": name, "mimeType": "application/hwp+zip", "buffer": path.read_bytes()})
+    upload.evaluate("""input => {
+        const frame = document.querySelector('#hwpctrl_frame').contentWindow;
+        if (navigator.onLine || frame.navigator.onLine) throw Error('offline required');
+        const file = input.files[0];
+        input.remove();
+        return frame.fileopen(file);
+    }""")
     # The demo assigns each open a new directory and its own filename.
     page.wait_for_function(f"last => ({CURRENT}) !== last && ({CURRENT}).toLowerCase().endsWith('.hwpx')",
                            arg=previous, timeout=45000)

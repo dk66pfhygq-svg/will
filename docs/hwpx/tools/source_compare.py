@@ -3,6 +3,8 @@
 
 Supply JSON with a questions array or ordered mapping. Each entry has section,
 question, score (null for unscored), and options (circled markers in order).
+For questions kept in one column, single_column records the source page,
+source column and the locally approved line_spacing. See single_column.py.
 Optional section_order specifies a required order of whole sections. Optional
 page_layout overrides use physical page numbers as keys. Each override can
 specify section and/or regions (PDF point rectangles in reading order).
@@ -22,6 +24,7 @@ import fitz
 from choice_layout import MARKERS, is_compact_choice_grid
 from proof_followup import vector_geometry
 from score_notation import SCORE, score_value
+from single_column import column_plan
 
 
 QUESTION = re.compile(r"^\s*([0-9]+)\.(?![0-9])")
@@ -73,7 +76,10 @@ def expected_records(expected):
                 or (score is not None and (type(score) not in (int, float) or not isfinite(score) or score < 0))
                 or not isinstance(options, str) or any(c not in CIRCLED for c in options)):
             raise ValueError(f"invalid question, section, score or circled options in entry {index}")
-        result.append(dict(section=section, question=number, score=score, options=options))
+        record = dict(section=section, question=number, score=score, options=options)
+        if "single_column" in row:
+            record["single_column"] = column_plan(row)
+        result.append(record)
     return result
 
 
@@ -160,7 +166,7 @@ def matches_compact_options(wanted, observed):
     return is_compact_choice_grid(points)
 
 
-def read_observed(document, sections, page_layout, issues):
+def read_observed(document, sections, page_layout, issues, *, single_columns=()):
     observed, page_reports = [], []
     active = None
     for page in document:
@@ -186,7 +192,18 @@ def read_observed(document, sections, page_layout, issues):
         if active is not None and active["section"] != section:
             active = None
         for region_no, region in enumerate(regions, 1):
-            for line in visual_lines([line for line in body if line_origin(line) in region]):
+            region_lines = list(visual_lines([line for line in body if line_origin(line) in region]))
+            if (active is not None and (active["section"], active["question"]) in single_columns
+                    and "continuation" not in active):
+                # Formula-only or diagram-only tails may have no PDF text.
+                next_top = next((line.box.y0 for line in region_lines if line.heading() is not None), region.y1)
+                for image in page.get_image_info():
+                    rect = fitz.Rect(image["bbox"])
+                    if rect in region and rect.y1 < next_top:
+                        active["continuation"] = dict(page=page_no, region=region_no,
+                                                      bbox_pt=list(rect), kind="image")
+                        break
+            for line in region_lines:
                 where = report_location(page_no, region_no, line)
                 number = line.heading()
                 if number is not None:
@@ -194,6 +211,9 @@ def read_observed(document, sections, page_layout, issues):
                                   score_locations=[], option_locations=[], **where)
                     observed.append(active)
                     page_reports[-1]["question_count"] += 1
+                if (active is not None and (active["section"], active["question"]) in single_columns
+                        and (active["page"], active["region"]) != (page_no, region_no)):
+                    active.setdefault("continuation", where)
                 scores = [score_value(score) for score in SCORE.findall(line.text)]
                 options = "".join(OPTION.findall(line.text)) if OPTION.match(line.text.lstrip()) else ""
                 if not scores and not options:
@@ -229,7 +249,8 @@ def compare(document, expected):
     ):
         raise ValueError("page_layout must use valid physical page numbers and expected section names")
     issues = []
-    observed, pages = read_observed(document, sections, page_layout, issues)
+    single_columns = {(r["section"], r["question"]) for r in records if "single_column" in r}
+    observed, pages = read_observed(document, sections, page_layout, issues, single_columns=single_columns)
 
     for section in sections:
         wanted = [r["question"] for r in records if r["section"] == section]
@@ -254,6 +275,15 @@ def compare(document, expected):
             continue
         actual = match.popleft()
         location = {key: actual[key] for key in ("section", "question", "page", "region", "bbox_pt")}
+        if "single_column" in record:
+            actual["single_column"] = record["single_column"]
+            if "continuation" in actual:
+                issues.append(dict(issue="single_column_split", severity="fail", **location,
+                                   continuation=actual["continuation"],
+                                   message="한 단에 놓을 문항의 일부가 다음 단이나 쪽으로 넘어갔습니다."))
+            if pages[actual["page"] - 1]["reading_basis"] == "full_width":
+                issues.append(dict(issue="single_column_unconfirmed", severity="review", **location,
+                                   message="문항과 중앙 구분선의 위치를 확인하세요."))
         score = [] if record["score"] is None else [record["score"]]
         if actual["scores"] != score:
             issues.append(dict(issue="score", severity="fail", expected=score,
