@@ -15,6 +15,7 @@ import zlib
 from answer_flow import audit_answer_flow, paragraph_content
 from equation_style import group_closings, is_set_definition
 from inline_proof_blanks import audit_inline_proof_blanks
+from single_column import DEFAULT, scoped_spacing
 from statistics_spacing import TOKEN
 from triangle_notation import TRIANGLE_RULE, triangle_text_edits
 
@@ -246,13 +247,13 @@ def run_text(run):
     return "".join("".join(text.itertext()) for text in run.findall(f"{PAR}t"))
 
 
-def text_spacing(para_style, place, issues):
+def text_spacing(para_style, place, issues, percent=DEFAULT):
     if para_style is None:
         return
     spacings = [(item.get("type"), item.get("value")) for item in para_style.iter(f"{HEAD}lineSpacing")]
-    if not spacings or any(spacing != ("PERCENT", "180") for spacing in spacings):
+    if not spacings or any(spacing != ("PERCENT", str(percent)) for spacing in spacings):
         issues.append(Issue("paragraph-spacing", place,
-                            f"문단 모양 {para_style.get('id')!r}의 줄 간격을 180%로 설정해야 합니다. {spacings}"))
+                            f"문단 모양 {para_style.get('id')!r}의 줄 간격을 {percent}%로 설정해야 합니다. {spacings}"))
 
 
 def check_question(runs, texts, char_styles, place, issues):
@@ -333,7 +334,7 @@ def check_drawing_text(section, part, char_styles, issues):
                 break
 
 
-def check_section(section, part, groups, kind, issues):
+def check_section(section, part, groups, kind, issues, leading):
     from table_layout import stored_table_issues
 
     char_styles = groups["charProperties"]
@@ -353,9 +354,19 @@ def check_section(section, part, groups, kind, issues):
         if any(text.strip() for text in texts) or any(child.tag in LINE_OBJECTS for run in runs for child in run):
             style = groups["styles"].get(paragraph.get("styleIDRef", "0"))
             implied = style.get("paraPrIDRef", "0") if style is not None else "0"
-            text_spacing(para_styles.get(paragraph.get("paraPrIDRef", implied)), place, issues)
+            text_spacing(para_styles.get(paragraph.get("paraPrIDRef", implied)), place, issues,
+                         leading.get(paragraph, DEFAULT))
             if kind == "exam":
                 check_question(runs, texts, char_styles, place, issues)
+                if leading.get(paragraph, DEFAULT) < DEFAULT:
+                    for run, text in zip(runs, texts):
+                        if not text.strip() or QUESTION_LABEL.fullmatch(text.strip()):
+                            continue
+                        fmt = char_styles.get(run.get("charPrIDRef"))
+                        if fmt is not None and fmt.get("height") != "1100":
+                            issues.append(Issue("single-column-body", place,
+                                                "한 단 배치에서 본문 크기 11pt를 유지하세요."))
+                            break
         for run, value in zip(runs, texts):
             char_style = char_styles.get(run.get("charPrIDRef"))
             if char_style is not None and char_style.get("height") == "100" and not value.strip():
@@ -383,7 +394,7 @@ def check_page_numbers(sections, issues):
             issues.append(Issue("hidden-page-number", name, "쪽 번호 숨기기가 설정된 쪽을 확인하세요."))
 
 
-def audit_package(path: Path, *, kind="exam", native_proofs=None):
+def audit_package(path: Path, *, kind="exam", native_proofs=None, inventory=None):
     """Check the saved package and return scripts from its declared body sections."""
     if kind not in {"exam", "solution"}:
         raise ValueError(f"Unknown HWPX document kind: {kind}")
@@ -404,8 +415,15 @@ def audit_package(path: Path, *, kind="exam", native_proofs=None):
             images_seen = set()
             for name in [header_path, *sections]:
                 check_references(xml[name], name, groups, fonts, items, archive, images_seen, issues)
+            leading = {}
+            if kind == "exam" and inventory is not None:
+                try:
+                    leading, errors = scoped_spacing(((n, xml[n]) for n in sections), inventory)
+                except ValueError as error:
+                    errors = [("원본대장", str(error))]
+                issues.extend(Issue("single-column", place, message) for place, message in errors)
             for name in sections:
-                check_section(xml[name], name, groups, kind, issues)
+                check_section(xml[name], name, groups, kind, issues, leading)
             if kind == "exam":
                 for finding in audit_answer_flow((name, xml[name]) for name in sections):
                     issues.append(Issue(finding["code"], finding["location"], finding["message"]))

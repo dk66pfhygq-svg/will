@@ -105,11 +105,11 @@ def file_identity(path):
         return {"path": str(path), "sha256": file_digest(handle, "sha256").hexdigest()}
 
 
-def check_hwpx(path, *, kind="exam", native_proofs=None):
+def check_hwpx(path, *, kind="exam", native_proofs=None, inventory=None):
     from figure_label_background import audit_figure_labels
     from package_structure import audit_package
 
-    issues, scripts = audit_package(path, kind=kind, native_proofs=native_proofs)
+    issues, scripts = audit_package(path, kind=kind, native_proofs=native_proofs, inventory=inventory)
     package = check_result([asdict(issue) for issue in issues])
     if scripts is None:
         return {"package": package, "equations": {"status": "not_run"}}
@@ -131,9 +131,9 @@ def check_hwpx(path, *, kind="exam", native_proofs=None):
     return {"package": package, "equations": check_result(equations), "figure_labels": labels}
 
 
-def require_hwpx(path, *, kind="exam"):
+def require_hwpx(path, *, kind="exam", inventory=None):
     """Require structural, equation and figure checks in builders before release."""
-    phases = check_hwpx(path, kind=kind)
+    phases = check_hwpx(path, kind=kind, inventory=inventory)
     messages = []
     for name, result in phases.items():
         for item in result.get("issues", []) + result.get("reviews", []):
@@ -311,7 +311,11 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
         raise ValueError("이전 세션의 폭을 반영하려면 최종 세션의 --ink-probe가 필요합니다.")
     inputs = {"hwpx": file_identity(hwpx)}
     native_proofs = {} if pdf is not None and kind == "exam" else None
-    phases = check_hwpx(hwpx, kind=kind, native_proofs=native_proofs)
+    source = None
+    if expected is not None:
+        inputs["expected"] = file_identity(expected)
+        source = json.loads(expected.read_text(encoding="utf-8-sig"))
+    phases = check_hwpx(hwpx, kind=kind, native_proofs=native_proofs, inventory=source)
     phases.update({name: {"status": "not_run"} for name in PHASE_NAMES if name not in phases})
     if figure_provenance is not None:
         from figure_provenance import audit_figure_provenance
@@ -337,11 +341,8 @@ def audit_release(hwpx, *, pdf=None, expected=None, kind="exam", first_folio=1, 
         except (OSError, ValueError, TypeError, KeyError, IndexError, ZeroDivisionError, BadZipFile) as error:
             result = check_result([], reviews=[{"message": f"그림 대조 자료를 읽을 수 없음 ({error})"}])
         phases["figure_geometry"] = result
-    source = None
     solution_questions = None
     if expected is not None:
-        inputs["expected"] = file_identity(expected)
-        source = json.loads(expected.read_text(encoding="utf-8-sig"))
         if kind == "solution":
             from solution_answers import audit_solution_answers, load_solution_questions
 

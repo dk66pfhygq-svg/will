@@ -36,7 +36,7 @@ class WebHwpTests(TestCase):
         ctx.set_offline.side_effect = lambda state: order.append(state)
         report = {}
         web.start_editor(browser, report, 30)
-        self.assertEqual(order, [web.READY, True, "() => navigator.onLine === false"])
+        self.assertEqual(order, [web.READY, True, web.OFFLINE])
         self.assertTrue(report["offline_before_open"])
         page.locator.assert_not_called()
 
@@ -44,18 +44,37 @@ class WebHwpTests(TestCase):
         for url, online in ((web.URL, True), ("https://example.org", False)):
             with self.subTest(url=url, online=online):
                 page = MagicMock(url=url)
-                page.evaluate.return_value = online
+                page.evaluate.return_value = not online
                 with self.assertRaises(RuntimeError):
                     web.open_copy(page, self.input, "temporary.hwpx")
                 page.locator.assert_not_called()
 
     def test_copy_is_byte_identical_and_given_disposable_name(self):
         page = MagicMock(url=web.URL)
-        page.evaluate.side_effect = [False, "prior"]
+        page.evaluate.side_effect = [True, "prior", None]
         web.open_copy(page, self.input, "copy.hwpx")
         data = page.locator.return_value.set_input_files.call_args.args[0]
         self.assertEqual(data["buffer"], self.input.read_bytes())
         self.assertEqual(data["name"], "copy.hwpx")
+        page.locator.assert_called_once_with("input#offline-copy")
+        self.assertIn("frame.fileopen(file)", page.locator.return_value.evaluate.call_args.args[0])
+
+    def test_http_error_redirect_and_tunnel_stop_before_open(self):
+        for redirect, failure in ((False, False), (True, False), (False, True)):
+            browser = MagicMock()
+            ctx = browser.new_context.return_value
+            page = ctx.new_page.return_value
+            page.url = "https://example.org" if redirect else web.URL
+            page.goto.return_value.ok = redirect
+            if failure:
+                page.goto.side_effect = RuntimeError("net::ERR_TUNNEL_CONNECTION_FAILED")
+            report = {}
+            with self.assertRaises(RuntimeError):
+                web.start_editor(browser, report, 30)
+            self.assertEqual(report["stage"], "sdk_load")
+            self.assertEqual("connection_hint" in report, failure)
+            ctx.set_offline.assert_not_called()
+            page.locator.assert_not_called()
 
     def test_body_and_cell_need_distinct_targets(self):
         data = web.contents(self.input)
